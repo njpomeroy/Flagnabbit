@@ -594,7 +594,7 @@ class Run {
     const ids: number[] = [];
     [{ hp: 12, n: 4 }, { hp: 8, n: 3 }].forEach((spec, idx) => {
       const h = this.makeHero(seat, idx, this.nearestOpen(CRASH_SITE[idx]!), spec.hp);
-      while (h.powers.length < spec.n) {
+      for (let tries = 0; h.powers.length < spec.n && tries < 200; tries++) {
         const id = this.draw('power');
         const c = cardOf(id);
         if (c.strike?.aim === 'ally' || c.passive?.extraPowers || c.passive?.allyArmor) continue;

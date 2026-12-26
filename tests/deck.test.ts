@@ -21,3 +21,8 @@ test('mistakes are reported by card and field', () => {
   expect(msg({})).toContain('does nothing');
   expect(parseDeck({ cards: [{ ...base, passive: { hp: 1 } }, { ...base, passive: { hp: 1 } }] }).errors.join()).toContain('unique');
 });
+
+test('a deck with only one kind of card is refused, because every hero is dealt both', () => {
+  const one = parseDeck({ cards: [{ name: 'Solo', kind: 'power', icon: 'punch', rules: 'One more hit point.', passive: { hp: 1 } }] }).errors.join();
+  expect(one).toContain('kind: gadget');
+});

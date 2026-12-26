@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "icons": "node scripts/icons.mjs",
-    "build": "node scripts/icons.mjs && tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "check-deck": "vitest run tests/deck.test.ts",

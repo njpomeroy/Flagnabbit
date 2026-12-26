@@ -343,5 +343,6 @@ export function parseDeck(raw: unknown, knownIcons?: ReadonlySet<string>): DeckR
     if (!card.strike && !card.passive && !card.reaction) errors.push(`${label}: needs at least one of strike, passive or reaction, or it does nothing.`);
     cards.push(card);
   });
+  for (const kind of ['power', 'gadget'] as const) if (!errors.length && !cards.some((c) => c.kind === kind)) errors.push(`The deck needs at least one card with "kind: ${kind}". Every hero is dealt some.`);
   return { cards, errors };
 }

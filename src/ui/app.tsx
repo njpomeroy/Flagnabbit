@@ -8,6 +8,7 @@ import { apply, createGame } from '../engine/game';
 import { basicStrike, canAct, cardOf, footprint, heroAt, living, neighbors, reachable, rollNeeded, setBook, sources, targets } from '../engine/rules';
 import type { Action, GameConfig, Sq, State } from '../engine/types';
 import { Session, cleanCode, fetchByCode, forget, savedGames, type Saved } from '../net/session';
+import { canGoLive } from '../net/wire';
 import { isMuted, setMuted, sound, wakeSound } from '../view/sound';
 import { Stage, type CardShow, type Hooks } from '../view/stage';
 import type { Tint } from '../view/props';
@@ -220,7 +221,7 @@ function Title({ onQuick, onNew, setBox, onOpen }: { onQuick: () => void; onNew:
           <Button look="main" onClick={onNew}>Play with friends</Button>
           <Button onClick={onQuick}>Play the computer</Button>
           <Button onClick={() => setBox('paste')}>Open a turn</Button>
-          <Button onClick={() => setBox('join')}>Join with a code</Button>
+          {canGoLive() ? <Button onClick={() => setBox('join')}>Join with a code</Button> : <Button onClick={() => setBox('rules')}>How to play</Button>}
         </div>
         {list.length > 0 && (
           <div class="saved">
@@ -233,7 +234,7 @@ function Title({ onQuick, onNew, setBox, onOpen }: { onQuick: () => void; onNew:
             ))}</ul>
           </div>
         )}
-        <nav><button type="button" onClick={() => setBox('rules')}>How to play</button><button type="button" onClick={() => setBox('cards')}>See the cards</button><button type="button" onClick={() => setBox('credits')}>Credits</button></nav>
+        <nav>{canGoLive() && <button type="button" onClick={() => setBox('rules')}>How to play</button>}<button type="button" onClick={() => setBox('cards')}>See the cards</button><button type="button" onClick={() => setBox('credits')}>Credits</button></nav>
       </div>
     </main>
   );

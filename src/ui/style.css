@@ -284,7 +284,7 @@ details { margin-top: 4px; } summary { cursor: pointer; padding: 6px 0; font-wei
   body { font-size: 16px; }
   .app > .title { padding: 16px; align-items: flex-end; }
   .mast { margin: auto auto 0; }
-  .mast h1 { font-size: 15.4vw; }
+  .mast h1 { font-size: min(14.2vw, 80px); }
   .mast > p { margin: 16px 0 14px; font-size: 17px; }
   .btn { font-size: 17px; padding-inline: 13px; }
   .seat { grid-template-columns: 1fr 1fr; }

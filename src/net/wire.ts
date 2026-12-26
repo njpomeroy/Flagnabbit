@@ -1,4 +1,5 @@
 /** Ways for two copies of the page to talk. All of them just pass short messages around. */
+import { inClaude } from './where';
 export interface Hello { turn: string; seats: number[] }
 export interface Wire {
   send(msg: Hello, to?: string): void;
@@ -67,4 +68,4 @@ export function peerWire(room: string, on: WireEvents): Wire {
   return { send: (m, to) => send(m, to), close: () => { shut = true; leave(); } };
 }
 
-export const canGoLive = () => typeof RTCPeerConnection !== 'undefined' && !(window as { claude?: unknown }).claude;
+export const canGoLive = () => typeof RTCPeerConnection !== 'undefined' && !inClaude();

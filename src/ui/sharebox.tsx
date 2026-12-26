@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { FACTIONS } from '../engine/factions';
 import type { Session } from '../net/session';
+import { canGoLive } from '../net/wire';
 import { Button, Dialog, teamStyle } from './parts';
 import { copy, hasLink, mailLink, message, saveFile, turnLink } from './share';
 
@@ -23,12 +24,13 @@ export function ShareBox({ s, next, toast, onClose }: { s: Session; next: number
         </div>
       )}
       {online ? <p class="good">{who.name} is here now and already has this turn. No need to send anything.</p>
-        : !s.started ? <p>Send this to {who.name} so they can set up {FACTIONS[who.faction]!.name}. Everyone sets up once. Then the first team starts.</p>
+        : !s.started ? <p>Send this to {who.name} so they can set up {who.name === FACTIONS[who.faction]!.name ? 'their team' : FACTIONS[who.faction]!.name}. Everyone sets up once. Then the first team starts.</p>
           : <p>{who.name} opens it, watches what happened, and takes the next turn.</p>}
       <label class="field"><span>Add a note</span><input value={note} maxLength={200} placeholder="No hard feelings about the flag" onInput={(e) => setNote(e.currentTarget.value)} /></label>
       <div class="ways">
         {share && <Button look="main" icon="share" onClick={() => { const m = message(s, to, note); void navigator.share({ title: m.subject, text: m.body }).catch(() => {}); }}>Share</Button>}
-        <a class={`btn ${share ? 'plain' : 'main'}`} href={mailLink(s, to, note)}><span>Email {who.name}</span></a>
+        {!link && <Button look="main" onClick={() => { const m = message(s, to, note); void done(copy(m.body), 'Message'); }}>Copy the message</Button>}
+        <a class={`btn ${share || !link ? 'plain' : 'main'}`} href={mailLink(s, to, note)}><span>Email {who.name}</span></a>
         {link && <Button onClick={() => void done(copy(turnLink(s.token, to)), 'Link')}>Copy link</Button>}
         <Button onClick={() => void done(copy(s.token), 'Code')}>Copy code</Button>
         {link && <Button onClick={() => saveFile(s, to)}>Save as a file</Button>}
@@ -42,6 +44,7 @@ export function ShareBox({ s, next, toast, onClose }: { s: Session; next: number
 
 export function LivePanel({ s, toast }: { s: Session; toast: (t: string) => void }) {
   const here = [...s.peers.values()].flat();
+  if (!canGoLive()) return <p>Live play needs a direct connection, and this page can’t make one. It works on the hosted site. Here, send turns instead.</p>;
   return (
     <div class="live">
       <p>Game code <button type="button" class="code" title="Copy the code" onClick={() => void copy(s.file.id).then((ok) => ok && toast('Game code copied.'))}>{s.file.id}</button></p>

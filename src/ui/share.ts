@@ -1,8 +1,9 @@
 /** Links, codes, mail and files for handing a turn to the next player. */
 import type { Session } from '../net/session';
+import { inClaude } from '../net/where';
 
 /** Links only make sense when the page has a web address of its own. */
-export const hasLink = () => location.protocol.startsWith('http') && !(window as { claude?: unknown }).claude;
+export const hasLink = () => location.protocol.startsWith('http') && !inClaude();
 export const turnLink = (token: string, to: number) => `${location.origin}${location.pathname}#to=${to}&turn=${token}`;
 
 export function readLink(text: string): { token: string; to: number } | null {

@@ -230,7 +230,10 @@ function make(name: string, color: string): Figure {
       first = false;
       node.rotation.y = yaw - face;
       const side = Math.cos(yaw - az) >= 0 ? 1 : -1;
-      card.rotation.x = -side * Math.max(0, el - 0.35) * 0.72;
+      const lean = Math.max(0, el - 0.35) * 0.72;
+      card.rotation.x = -side * lean;
+      // Lying back this far, the picture would reach into the next square. So it slides down to the middle of its own.
+      card.position.z = foot.position.z = side * Math.sin(lean) * high * 0.5 * T.MathUtils.smoothstep(el, 1.12, 1.45);
     },
   };
 }

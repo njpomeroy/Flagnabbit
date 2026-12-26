@@ -49,6 +49,15 @@ small { font-size: 14px; }
 .tag i:not(:empty) ~ span { opacity: 0; }
 .tag.hit b { animation: jolt 0.4s; }
 .spot b { position: absolute; transform: translate(-50%, -100%); padding: 2px 9px 3px; white-space: nowrap; font: 700 14px/1.2 var(--body); color: #fff; background: var(--ink); border-bottom: 3px solid var(--team); border-radius: 7px; }
+/* From straight above: only the number, lying in the corner of the square. */
+.topdown .tag b { height: auto; padding: 0 0 0 1px; font-size: clamp(14px, calc(var(--q) * 0.4), 40px); line-height: 0.95; color: #fff; background: none; box-shadow: none; transform-origin: 0 0; transform: rotate(var(--tilt)) translate(0, -100%); -webkit-text-stroke: 0.24em var(--ink); paint-order: stroke fill; }
+.topdown .tag.low b { -webkit-text-stroke-color: #b5160a; }
+.topdown .tag b svg { display: none; }
+.topdown .tag.hit b { animation: jolt-flat 0.4s; }
+/* What you have to roll goes over the top edge of the square, clear of the hero. */
+.topdown .tag i, .topdown .tag span { transform: translate(calc(var(--q) * 0.48 - 50%), calc(var(--q) * -0.94 - 72%)); }
+.topdown .tag i { padding: 0 6px; font-size: clamp(13px, calc(var(--q) * 0.3), 22px); border-width: 1.5px; border-radius: 7px; }
+@keyframes jolt-flat { 30% { transform: rotate(var(--tilt)) translate(0, -100%) scale(1.7); color: var(--gold); } }
 @keyframes jolt { 30% { transform: translate(-50%, -100%) scale(1.6) rotate(-9deg); background: #fff; } }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 46px; padding: 8px 18px 10px; border-radius: 12px; font-weight: 700; font-size: 18px; line-height: 1.15; text-align: center; text-decoration: none; color: var(--ink); background: var(--white); box-shadow: inset 0 -4px 0 #b6c6ec, 0 0 0 2px var(--ink); transition: transform 0.06s, box-shadow 0.06s; }

@@ -38,7 +38,7 @@ export function RuleBook() {
       </ul>
       <h3>Getting hurt</h3>
       <ul>
-        <li>Heroes have 6 hit points: the lit pieces around their base.</li>
+        <li>Heroes have 6 hit points: the lit pieces around their base, and the number over their head. From straight above, the number is in the corner of the square.</li>
         <li>Damage is hard, sharp, energy or mental. Some cards stop some kinds.</li>
         <li>Bonuses add up first. Doubling comes after.</li>
         <li>Knocked into a wall or the edge of the board: lose 1. Knocked into a hero: nothing happens. Nobody can be pushed off the board.</li>

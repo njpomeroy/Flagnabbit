@@ -125,7 +125,8 @@ export class Board {
   }
 
   private letters = new T.CanvasTexture(Object.assign(document.createElement('canvas'), { width: (COLS + 0.9) * 128, height: (ROWS + 0.9) * 128 }));
-  private quarter = 0;
+  /** The side the camera is on, in quarter turns. */
+  quarter = 0;
   /** A-L down the sides and 1-10 along the ends, like the original map. */
   private label() {
     const t = this.letters;

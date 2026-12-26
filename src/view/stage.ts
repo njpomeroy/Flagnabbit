@@ -10,7 +10,7 @@ import { cardOf } from '../engine/rules';
 import { COLS, ROWS, type Ev, type Field, type Item, type Sq, type State } from '../engine/types';
 import { Rig, calm, patch } from './camera';
 import { Clock, Fx, TYPE_COLOR, wordFor } from './fx';
-import { FOOT, makeHero, type HeroModel } from './heroes';
+import { FOOT, halo, makeHero, overhead, type HeroModel } from './heroes';
 import { setPrint } from './looks/comic';
 import type { Look } from './looks/look';
 import { BONE, GOLD, INK, Kit, ease, glow } from './kit';
@@ -43,6 +43,7 @@ const SIDE = new T.Vector3();
 /** The same shapes as the bases: circle, square, triangle. */
 const SHAPES = ['<circle cx="5" cy="5" r="4.4"/>', '<path d="M1 1H9V9H1Z"/>', '<path d="M5 .6 9.8 9.4H.2Z"/>'].map((x) => `<svg viewBox="0 0 10 10">${x}</svg>`);
 const LOW = new URLSearchParams(location.search).get('quality') === 'low';
+const ORIGIN = new T.Vector3();
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Stage {
@@ -105,8 +106,9 @@ export class Stage {
     this.scene.add(this.sky.group, sun, new T.HemisphereLight('#E2ECFF', '#7C82C4', 1.55), this.world, this.fx.group, this.skulls);
 
     const arrow = new Kit().cone(0.085, 0.16, GOLD, { turn: [Math.PI, 0, 0] }).fuse(0.012);
-    const ring = new T.Mesh(new T.RingGeometry(0.36, 0.41, 40), glow(GOLD, 1.7, { side: T.DoubleSide, transparent: true, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2;
+    const ring = new T.Group();
+    const shine = glow(GOLD, 1.7, { side: T.DoubleSide, transparent: true, depthWrite: false });
+    for (const i of [0, 1, 2]) ring.add(new T.Mesh(halo(i), shine));
     ring.position.y = 0.02;
     this.pointer.add(arrow, ring);
     this.pointer.visible = false;
@@ -186,7 +188,7 @@ export class Stage {
     this.moveItems(dt, t);
     for (const f of this.fields.values()) f.tick(t, this.camera);
     for (const a of this.actors.values()) {
-      a.tick(t, dt, this.rig.az, this.rig.el);
+      a.tick(t, dt, this.rig.az, this.rig.el, this.board?.quarter ?? 0);
       // Facing means nothing in the rules, so resting heroes show their faces and not their backs.
       const past = wrap(a.face - this.rig.az);
       const want = t < a.busy ? a.face : this.rig.az + Math.max(-0.5, Math.min(0.5, past));
@@ -197,9 +199,14 @@ export class Stage {
     this.pointer.visible = !!chosen && !chosen.gone && chosen.root.visible;
     if (chosen) {
       this.pointer.position.copy(chosen.root.position);
+      // From straight above, the arrow would only hide the hero.
+      this.pointer.children[0]!.visible = !this.topDown;
       this.pointer.children[0]!.position.y = chosen.tall + 0.36 + Math.sin(t * 4) * 0.05;
       this.pointer.children[0]!.rotation.y = t * 2;
-      this.pointer.children[1]!.scale.setScalar(1 + Math.sin(t * 4) * 0.03);
+      const ring = this.pointer.children[1]!;
+      ring.scale.setScalar(1 + Math.sin(t * 4) * 0.02);
+      ring.rotation.y = chosen.base.rotation.y;
+      ring.children.forEach((m, i) => { m.visible = i === chosen.idx; });
     }
     for (const g of this.goals) if (g.beam) { g.beam.scale.set(1, 1 + Math.sin(t * 2) * 0.06, 1); g.beam.dim([...this.actors.values()].some((a) => !a.gone && a.sq === g.sq)); }
     for (const r of this.reticles) { r.rotation.y = t * 0.9; r.scale.setScalar(1 + Math.sin(t * 5) * 0.06); }
@@ -448,6 +455,9 @@ export class Stage {
   private moveItems(dt: number, t: number) {
     const stacks = new Map<Sq, number>();
     const hands = new Map<number, number>();
+    // From straight above, a flag on its pole is only a line. So flags lie back, with the cloth up.
+    const up = overhead(this.rig.el), { az } = this.rig;
+    const ahead = new T.Vector3(-Math.sin(az), 0, -Math.cos(az)), right = new T.Vector3(Math.cos(az), 0, -Math.sin(az));
     for (const l of this.items.values()) {
       const r = l.prop.root;
       l.prop.tick(t, this.camera);
@@ -463,6 +473,7 @@ export class Stage {
         if (flag) {
           goal.set(-0.14 + n * 0.1, 0.12, -0.16).applyAxisAngle(T.Object3D.DEFAULT_UP, a.body.rotation.y);
           size = 0.84;
+          if (up) { goal.lerp(new T.Vector3(0, a.tall, 0).addScaledVector(right, 0.12 + n * 0.08).addScaledVector(ahead, 0.02 - n * 0.2), up); size -= up * 0.36; }
         } else {
           const turn = t * 0.5 + n * 2.1 + l.holder;
           goal.set(Math.cos(turn) * 0.38, 0.02, Math.sin(turn) * 0.38);
@@ -482,13 +493,14 @@ export class Stage {
           goal.x += c[0]!; goal.z += c[1]!;
           size = flag ? 0.7 : 0.46;
         }
+        if (flag && up) { const k = up * size; goal.addScaledVector(ahead, -0.42 * k).addScaledVector(right, -0.2 * k); size *= 1 - up * 0.12; }
         r.visible = true;
       }
       l.hop = Math.max(0, l.hop - dt * this.clock.speed * 2);
       l.pos.lerp(goal, this.clock.rush ? 1 : 1 - Math.exp(-dt * stiff * this.clock.speed));
       r.position.copy(l.pos);
       r.position.y += Math.sin(l.hop * Math.PI) * 0.9;
-      r.rotation.y = l.hop * 9;
+      r.rotation.set(flag ? -1.25 * up : 0, l.hop * 9 + (flag ? az : 0), 0, 'YXZ');
       r.scale.setScalar(r.scale.x + (size - r.scale.x) * Math.min(1, dt * 9));
     }
   }
@@ -502,49 +514,96 @@ export class Stage {
     return made;
   }
 
-  /** Puts the badges over the heads. Badges that would overlap move apart, and a stem shows whose they are. */
+  /**
+   * Puts the badges over the heads. Badges that would overlap move apart, and a stem shows whose they are.
+   * From straight above, a badge would hide its hero. There, the number lies on the floor instead,
+   * in the corner of the square that is at the bottom left of the screen.
+   */
   private moveTags(dt: number) {
     const v = new T.Vector3();
     const { w, h } = this.bounds;
-    const size = Math.min(1.12, Math.max(0.74, h / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.position.length()) / 52));
+    const wide = this.rig.square;
+    const size = Math.min(1.12, Math.max(0.74, wide / 52));
     if (Math.abs(size - this.tagSize) > 0.01) { this.tagSize = size; this.tags.style.setProperty('--s', size.toFixed(2)); }
-    const boxes: { el: HTMLElement; off: { x: number; y: number }; ax: number; ay: number; x: number; y: number; w: number; h: number; z: number }[] = [];
-    const put = (el: HTMLElement, off: { x: number; y: number }, at: T.Vector3, wide: number, high: number) => {
-      v.copy(at).project(this.camera);
-      const x = ((v.x + 1) / 2) * w, y = ((1 - v.y) / 2) * h;
-      const out = x < -30 || x > w + 30 || y < -30 || y > h + 60;
-      el.style.display = out ? 'none' : '';
-      if (!out) boxes.push({ el, off, ax: x, ay: y, x: 0, y: 0, w: wide + 4, h: high + 4, z: v.z });
+    const above = this.rig.el > 1.3;
+    if (above !== this.topDown) {
+      this.topDown = above;
+      this.tags.classList.toggle('topdown', above);
+      for (const x of [...this.actors.values(), ...this.goals]) x.off.x = x.off.y = 0;
+    }
+    /** Where a point is on the screen. */
+    const spot = (p: T.Vector3) => { v.copy(p).project(this.camera); return { x: ((v.x + 1) / 2) * w, y: ((1 - v.y) / 2) * h, z: v.z }; };
+    const seen = (el: HTMLElement, p: { x: number; y: number }) => { const on = p.x > -30 && p.x < w + 30 && p.y > -30 && p.y < h + 60; el.style.display = on ? '' : 'none'; return on; };
+    const boxes: { el: HTMLElement; off: { x: number; y: number }; ax: number; ay: number; x: number; y: number; w: number; h: number; z: number; firm: boolean }[] = [];
+    const put = (el: HTMLElement, off: { x: number; y: number }, at: { x: number; y: number; z: number }, wide: number, high: number) => {
+      if (seen(el, at)) boxes.push({ el, off, ax: at.x, ay: at.y, x: 0, y: 0, w: wide + 4, h: high + 4, z: at.z, firm: false });
     };
+    const q = ((this.board?.quarter ?? 0) * Math.PI) / 2;
+    /** A point of the floor near `p`: to the right and down, as seen on the screen. */
+    const floor = (p: T.Vector3, right: number, down: number) => new T.Vector3(p.x + Math.cos(q) * right + Math.sin(q) * down, 0, p.z - Math.sin(q) * right + Math.cos(q) * down);
+    if (above) {
+      const a = spot(floor(ORIGIN, -1, 0)), b = spot(floor(ORIGIN, 1, 0));
+      this.tags.style.setProperty('--q', `${wide.toFixed(1)}px`);
+      this.tags.style.setProperty('--tilt', `${Math.atan2(b.y - a.y, b.x - a.x).toFixed(3)}rad`);
+    }
     for (const a of this.actors.values()) {
       if (a.gone || !a.root.visible) { a.tag.style.display = 'none'; continue; }
-      put(a.tag, a.off, v.copy(a.root.position).setY(a.root.position.y + a.body.position.y - FOOT + a.tall + 0.05), 35 * size, 22 * size);
+      if (!above) { put(a.tag, a.off, spot(v.copy(a.root.position).setY(a.root.position.y + a.body.position.y - FOOT + a.tall + 0.05)), 35 * size, 22 * size); continue; }
+      const p = spot(floor(a.root.position, -0.48, 0.48));
+      if (!seen(a.tag, p)) continue;
+      a.tag.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px)`;
+      a.tag.style.zIndex = '1';
+      (a.tag.lastElementChild as HTMLElement).style.display = 'none';
+      boxes.push({ el: a.tag, off: a.off, ax: p.x + wide * 0.48, ay: p.y, x: 0, y: 0, w: wide * 0.92, h: wide * 0.92, z: 0, firm: true });
     }
+    const middle = spot(ORIGIN), { room } = this.rig;
     for (const g of this.goals) {
       // While somebody aims, only the targets matter.
       if (this.aiming) { g.el.style.display = 'none'; continue; }
       const l = g.item >= 0 ? this.items.get(g.item) : null;
       const holder = l && l.holder >= 0 ? this.actors.get(l.holder) : null;
-      const p = l ? v.copy(l.prop.root.position) : v.copy(place(g.sq));
+      if (above) {
+        // Next to the square, on the side with nobody in the way. The side where the board ends sooner goes first.
+        const at = spot((holder?.root.position ?? place(g.sq)).clone().setY(0));
+        if (!seen(g.el, at)) continue;
+        const over = { x: at.x, y: at.y - wide / 2 - 3 }, under = { x: at.x, y: at.y + wide / 2 + 31 };
+        const side = (d: number) => ({ x: at.x + d * (wide / 2 + g.wide / 2 + 6), y: at.y + 14 });
+        const cost = (c: { x: number; y: number }) => {
+          const out = c.x - g.wide / 2 < room.left || c.x + g.wide / 2 > room.right || c.y - 28 < room.top || c.y > room.bottom;
+          const hits = boxes.filter((o) => Math.abs(o.ax - c.x) < (o.w + g.wide) / 2 && Math.abs(o.ay - o.h / 2 - c.y + 14) < (o.h + 28) / 2).length;
+          return hits + (out ? 9 : 0);
+        };
+        const ways = [...(at.y > middle.y ? [under, over] : [over, under]), side(1), side(-1)];
+        const best = ways.reduce((x, y) => (cost(y) < cost(x) ? y : x));
+        g.el.style.transform = `translate(${best.x.toFixed(1)}px, ${best.y.toFixed(1)}px)`;
+        g.el.style.zIndex = '2';
+        (g.el.lastElementChild as HTMLElement).style.display = 'none';
+        boxes.push({ el: g.el, off: g.off, ax: best.x, ay: best.y, x: 0, y: 0, w: g.wide, h: 28, z: 0, firm: true });
+        continue;
+      }
+      const p = l ? l.prop.root.position.clone() : place(g.sq);
       if (l) p.y += holder ? holder.tall + 0.34 : 1.05;
       // The home label lies in front of the base, out of the way of whoever stands on it.
       else p.add(new T.Vector3(Math.sin(this.rig.az), 0, Math.cos(this.rig.az)).multiplyScalar(0.86));
-      put(g.el, g.off, p, g.wide, 26);
+      put(g.el, g.off, spot(p), g.wide, 26);
     }
     for (let n = 0; n < 14; n++) {
       let clean = true;
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
         const a = boxes[i]!, b = boxes[j]!;
-        const dx = b.ax + b.x - a.ax - a.x, dy = b.ay + b.y - a.ay - a.y;
+        const dx = b.ax + b.x - a.ax - a.x, dy = b.ay - b.h / 2 + b.y - (a.ay - a.h / 2 + a.y);
         const ox = (a.w + b.w) / 2 - Math.abs(dx), oy = (a.h + b.h) / 2 - Math.abs(dy);
-        if (ox <= 0 || oy <= 0) continue;
+        if (ox <= 0 || oy <= 0 || (a.firm && b.firm)) continue;
         clean = false;
-        if (ox < oy * 1.4) { const k = (ox / 2 + 0.3) * (dx < 0 ? -1 : 1); a.x -= k; b.x += k; } else { const k = (oy / 2 + 0.3) * (dy < 0 ? -1 : 1); a.y -= k; b.y += k; }
+        // Numbers on the floor stay where they are, so whatever meets them moves the whole way.
+        const sa = b.firm ? 1 : a.firm ? 0 : 0.5, sb = 1 - sa;
+        if (ox < oy * 1.4) { const k = (ox + 0.6) * (dx < 0 ? -1 : 1); a.x -= k * sa; b.x += k * sb; } else { const k = (oy + 0.6) * (dy < 0 ? -1 : 1); a.y -= k * sa; b.y += k * sb; }
       }
       if (clean) break;
     }
     const k = 1 - Math.exp(-dt * 14);
     for (const b of boxes) {
+      if (b.firm) continue;
       b.off.x += (b.x - b.off.x) * k;
       b.off.y += (b.y - b.off.y) * k;
       const { x, y } = b.off;
@@ -557,6 +616,8 @@ export class Stage {
     }
   }
   private aiming = false;
+  /** True while the camera looks straight down. */
+  private topDown = false;
   private tagSize = 0;
   private goals: { item: number; sq: Sq; el: HTMLElement; off: { x: number; y: number }; wide: number; beam: ReturnType<typeof makeBeam> | null }[] = [];
   private goalKey = '';

@@ -74,6 +74,10 @@ export class Rig {
   get small() { return this.bounds.w < 760 || this.bounds.h < 480; }
   get az() { return this.now.az; }
   get el() { return this.now.el; }
+  /** The part of the screen that no panel covers. */
+  get room() { const i = this.inset; return { left: i.left, top: i.top, right: this.bounds.w - i.right, bottom: this.bounds.h - i.bottom }; }
+  /** How wide a square in the middle of the picture is on the screen. */
+  get square() { return this.bounds.h / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.now.dist); }
   shake(k: number) { this.shaking = Math.max(this.shaking, k); }
 
   /** Who wants to know what is in view. Tells them right away, too. */
@@ -172,7 +176,15 @@ export class Rig {
   turnBy(a: number) { this.moves++; this.shot = null; this.rested = this.time; this.view.az += a; }
   tiltBy(a: number) { this.moves++; this.shot = null; this.rested = this.time; this.view.el = clamp(this.view.el + a, LOW, HIGH); }
   /** Straight down like a map, or back to the usual angle. */
-  flatten() { this.tiltBy(this.view.el > 1.35 ? this.home.el - this.view.el : HIGH - this.view.el); }
+  flatten() {
+    const flat = this.view.el > 1.35;
+    // A map is easier to read when its lines run straight across the screen. Going back restores the old angle.
+    if (!flat) this.slant = this.view.az;
+    this.tiltBy(flat ? this.home.el - this.view.el : HIGH - this.view.el);
+    const square = Math.round(this.view.az / (Math.PI / 2)) * (Math.PI / 2);
+    this.view.az = flat ? this.view.az + (Math.abs(this.slant - square) < 0.8 ? this.slant - square : 0) : square;
+  }
+  private slant = 0;
   /** Slides by a share of what is in view: 1 is about half a screen. */
   slideBy(x: number, y: number) {
     this.take();

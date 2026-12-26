@@ -247,9 +247,28 @@ const runs = {
     check(now.el > was.el + 0.2 && Math.abs(now.az - was.az) < 0.01, `two fingers together tilt the board: ${was.el.toFixed(2)} to ${now.el.toFixed(2)}`);
     await calm();
 
-    // Double tap on empty floor goes back and forth.
-    await button(a, 'See the whole board').tap();
+    // From straight above, hit points lie in the lower left corner of the square, however the board is turned.
+    await a.evaluate(() => { stage.rig.tiltBy(-9); stage.rig.showAll(true); });
     await calm();
+    await button(a, 'Look from above').tap();
+    for (let turn = 0; turn < 4; turn++) {
+      await calm();
+      await a.waitForTimeout(150);
+      const off = await a.evaluate(() => [...stage.actors.values()].map((h) => {
+        const v = h.root.position.clone().project(stage.camera);
+        const x = ((v.x + 1) / 2) * innerWidth, y = ((1 - v.y) / 2) * innerHeight, q = stage.rig.square;
+        const r = h.tag.querySelector('em').getBoundingClientRect();
+        return { left: (r.left - x) / q, bottom: (r.bottom - y) / q, right: (r.right - x) / q, top: (r.top - y) / q };
+      }));
+      for (const o of off) check(o.left > -0.53 && o.left < -0.4 && o.bottom > 0.4 && o.bottom < 0.56 && o.left + o.right < -0.2 && o.top + o.bottom > 0.2, `the number is in the lower left corner: ${JSON.stringify(o)}`);
+      await button(a, 'Turn the board').tap();
+    }
+    await calm();
+    await button(a, 'Look from the side').tap();
+    await calm();
+
+    // Double tap on empty floor goes close.
+    check((await view()).whole, 'the whole board is still in view');
     const empty = await a.evaluate(() => {
       const s = director.state;
       for (let q = 54; q < 90; q++) {

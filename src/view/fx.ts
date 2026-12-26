@@ -134,7 +134,7 @@ export class Fx {
 
   word(at: T.Vector3, text: string, color: string, o: { burst?: boolean; size?: number; life?: number; rise?: number } = {}) {
     // Leave room for the hit point badge that floats over every head.
-    at = at.clone().add(new T.Vector3(0, 1.05, 0));
+    at = at.clone().add(new T.Vector3(0, 0.62, 0));
     if (this.clock.rush) return;
     const { burst = true, size = 0.72, life = 0.95, rise = 0.5 } = o;
     const { t, ratio } = wordTexture(text, color, burst);

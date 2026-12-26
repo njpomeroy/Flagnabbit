@@ -64,6 +64,14 @@ export const damageText = (st: Strike) => (st.damage[0] === st.damage[1] ? Strin
 /** What a card is mostly for. Sets its color. */
 export const cardLook = (c: Card) => (c.secret ? 'secret' : c.kind === 'gadget' ? 'gadget' : c.strike ? (c.strike.damage[1] || c.strike.stun ? 'strike' : 'trick') : 'always');
 
+/** What a strike needs, does and reaches. */
+export function Facts({ st }: { st: Strike }) {
+  return <>
+    {st.toHit > 1 && <b title="Roll this or more to hit">{st.toHit}+</b>}
+    {st.damage[1] > 0 && <b class={st.type} title={`${st.type} damage`}>{damageText(st)} {st.type}</b>}
+    <i>{reachText(st)}</i>
+  </>;
+}
 export function CardFace({ card, uses, small }: { card: Card; uses?: number; small?: boolean }) {
   const st = card.strike;
   return (
@@ -71,13 +79,7 @@ export function CardFace({ card, uses, small }: { card: Card; uses?: number; sma
       <span class="art"><Icon n={card.icon} /></span>
       <span class="name">{card.name}</span>
       {!small && <span class="rules">{card.rules}</span>}
-      {st && (
-        <span class="facts">
-          {st.toHit > 1 && <b title="Roll this or more to hit">{st.toHit}+</b>}
-          {st.damage[1] > 0 && <b class={st.type} title={`${st.type} damage`}>{damageText(st)} {st.type}</b>}
-          <i>{reachText(st)}</i>
-        </span>
-      )}
+      {st && <span class="facts"><Facts st={st} /></span>}
       {uses !== undefined && uses >= 0 && <span class="uses">{uses === 0 ? 'Used up' : `${uses} left`}</span>}
     </span>
   );

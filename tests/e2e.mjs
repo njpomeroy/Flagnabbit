@@ -184,6 +184,97 @@ const runs = {
     check((await state(a)).turn === 1, 'it is Ben’s turn');
   },
 
+  /** Fingers on a phone. What you grab stays under your finger. */
+  async touch() {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });
+    const a = await open(ctx, 'touch');
+    await button(a, 'Play the computer').tap();
+    await setUp(a, 'Mossbacks', 'Stoke');
+    await settled(a);
+    const cdp = await ctx.newCDPSession(a);
+    const send = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: touchPoints.map(([x, y], id) => ({ x, y, id })) });
+    /** Moves fingers from one set of places to another. Rests at the end, so nothing keeps gliding. */
+    const swipe = async (from, to) => {
+      for (let i = 1; i <= from.length; i++) await send('touchStart', ...from.slice(0, i));
+      for (let k = 1; k <= 8; k++) await send('touchMove', ...from.map(([x, y], i) => [x + ((to[i][0] - x) * k) / 8, y + ((to[i][1] - y) * k) / 8]));
+      await a.waitForTimeout(90);
+      await send('touchMove', ...to);
+      await send('touchEnd');
+    };
+    const ground = (x, y) => a.evaluate(([x, y]) => { const p = stage.rig.floor({ x, y }, stage.rig.view); return [p.x, p.z]; }, [x, y]);
+    const view = () => a.evaluate(() => ({ dist: stage.rig.view.dist, az: stage.rig.view.az, el: stage.rig.view.el, whole: stage.rig.whole }));
+    const calm = () => a.waitForFunction(() => { const { now, view: v } = stage.rig; return Math.abs(now.dist - v.dist) < 0.05 && now.at.distanceTo(v.at) < 0.03 && Math.abs(now.el - v.el) < 0.01 && Math.abs(now.az - v.az) < 0.01; }, null, { polling: 60 });
+    const near = (p, q, far, what) => check(Math.hypot(p[0] - q[0], p[1] - q[1]) < far, `${what}: ${p.map((n) => n.toFixed(2))} became ${q.map((n) => n.toFixed(2))}`);
+
+    check(!(await view()).whole, 'a turn on a phone starts close to a hero');
+    await button(a, 'See the whole board').tap();
+    await calm();
+    check((await view()).whole, 'one press shows the whole board');
+    for (const [x, y] of [[-4.9, -5.9], [4.9, -5.9], [-4.9, 5.9], [4.9, 5.9]]) {
+      const at = await a.evaluate(([x, z]) => { const v = stage.rig.view.at.clone().set(x, 0, z).project(stage.camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, [x, y]);
+      const [top, bottom] = await a.evaluate(() => [document.querySelector('.hud-top').getBoundingClientRect().bottom, document.querySelector('.panel').getBoundingClientRect().top]);
+      check(at[0] > 0 && at[0] < 390 && at[1] > top && at[1] < bottom, `corner ${x} ${y} of the board is in the open: ${at.map(Math.round)}`);
+    }
+
+    // Two fingers spread: closer, and the middle stays put.
+    let was = await view();
+    let spot = await ground(195, 330);
+    await swipe([[165, 330], [225, 330]], [[95, 330], [295, 330]]);
+    let now = await view();
+    check(now.dist < was.dist * 0.5 && !now.whole, `spreading two fingers zooms in: ${was.dist.toFixed(1)} to ${now.dist.toFixed(1)}`);
+    check(Math.abs(now.az - was.az) < 0.02, 'a plain pinch does not turn the board');
+    near(spot, await ground(195, 330), 0.25, 'the middle of a pinch');
+    await calm();
+
+    // One finger: the board moves along with it.
+    spot = await ground(150, 420);
+    await swipe([[150, 420]], [[230, 330]]);
+    near(spot, await ground(230, 330), 0.25, 'the square under a finger');
+    await calm();
+    check((await state(a)).file === 0, 'moving the board does not play the game');
+
+    // Two fingers twist: the board turns with them.
+    was = await view();
+    await swipe([[130, 330], [260, 330]], [[195, 265], [195, 395]]);
+    now = await view();
+    check(Math.abs(Math.abs(now.az - was.az) - Math.PI / 2 + 0.17) < 0.25, `twisting two fingers turns the board: ${(now.az - was.az).toFixed(2)}`);
+    await calm();
+
+    // Two fingers up or down: tilt.
+    was = await view();
+    await swipe([[150, 300], [240, 300]], [[150, 390], [240, 390]]);
+    now = await view();
+    check(now.el > was.el + 0.2 && Math.abs(now.az - was.az) < 0.01, `two fingers together tilt the board: ${was.el.toFixed(2)} to ${now.el.toFixed(2)}`);
+    await calm();
+
+    // Double tap on empty floor goes back and forth.
+    await button(a, 'See the whole board').tap();
+    await calm();
+    const empty = await a.evaluate(() => {
+      const s = director.state;
+      for (let q = 54; q < 90; q++) {
+        if (stage.prefer.has(q) || s.heroes.some((h) => h.sq === q)) continue;
+        const v = stage.rig.view.at.clone().set((q % 10) - 4.5, 0, Math.floor(q / 10) - 5.5).project(stage.camera);
+        const p = { x: ((v.x + 1) / 2) * innerWidth, y: ((1 - v.y) / 2) * innerHeight };
+        if (stage.pick(p.x, p.y).hero < 0) return p;
+      }
+    });
+    for (let i = 0; i < 2; i++) await a.touchscreen.tap(empty.x, empty.y);
+    await calm();
+    check(!(await view()).whole, 'a double tap goes close');
+
+    // A tap on a hero in the team bar finds them, and a tap on a blue square moves them.
+    await a.locator('.roster li').first().locator('button').nth(2).tap();
+    await calm();
+    const me = await a.evaluate(() => { const h = director.state.heroes[2]; const v = stage.actors.get(h.id).root.position.clone().project(stage.camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; });
+    check(me[0] > 40 && me[0] < 350 && me[1] > 110 && me[1] < 560, `the team bar brings a hero into view: ${me.map(Math.round)}`);
+    const go = await a.evaluate(() => { const [q] = [...stage.prefer]; const v = stage.rig.view.at.clone().set((q % 10) - 4.5, 0, Math.floor(q / 10) - 5.5).project(stage.camera); return { q, x: ((v.x + 1) / 2) * innerWidth, y: ((1 - v.y) / 2) * innerHeight }; });
+    await a.touchscreen.tap(go.x, go.y);
+    await settled(a, 1);
+    check(await a.evaluate((q) => director.state.heroes[2].sq === q, go.q), 'a tap on a blue square moves the hero there');
+    await a.screenshot({ path: shots + 'touch.png' });
+  },
+
   /** One person against three computers, to the end. The computer also plays our side. */
   async solo() {
     const a = await open(await context(), 'solo');
@@ -198,7 +289,7 @@ const runs = {
     await a.getByRole('button', { name: 'How to play' }).click();
     await a.getByRole('button', { name: 'Close' }).click();
     await a.getByRole('button', { name: 'Menu' }).click();
-    await button(a, 'Computer plays You').click();
+    await button(a, 'Play for me').click();
     await a.waitForFunction(() => director.pending > 3);
     for (let i = 0; i < 200 && !(await a.locator('.ending').count()); i++) {
       await a.evaluate(() => { stage.clock.speed = 400; if (director.busy) stage.clock.rush = true; });

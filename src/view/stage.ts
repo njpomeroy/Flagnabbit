@@ -8,31 +8,49 @@ import { ARENAS, BASES } from '../engine/board';
 import { FACTIONS } from '../engine/factions';
 import { cardOf } from '../engine/rules';
 import { COLS, ROWS, type Ev, type Field, type Item, type Sq, type State } from '../engine/types';
+import { Rig, calm, patch } from './camera';
 import { Clock, Fx, TYPE_COLOR, wordFor } from './fx';
-import { makeHero, type HeroModel } from './heroes';
+import { FOOT, makeHero, type HeroModel } from './heroes';
+import { setPrint } from './looks/comic';
+import type { Look } from './looks/look';
 import { BONE, GOLD, INK, Kit, ease, glow } from './kit';
-import { Board, dieUp, iconTexture, makeCrate, makeDie, makeFlag, makeFog, makeGadget, makeHedge, makePillar, makeSky, makeSkull, makeTrap, place, type Prop, type Tint } from './props';
+import { Board, iconTexture, makeCrate, makeFlag, makeFog, makeGadget, makeHedge, makeBeam, makeSky, makeSkull, makeTrap, makeWall, place, type Prop, type Tint } from './props';
 import { sound } from './sound';
 
 export interface CardShow { hero: number; card: string; how: 'used' | 'revealed' | 'gained' }
+/** One roll of the die. It is shown twice: while it rolls, and when it has landed. */
+export interface Roll { by: number; at: number; die: number; need: number; hit: boolean; landed: boolean }
 export interface Hooks {
-  tap(sq: Sq, hero: number): void;
+  /** Returns true if the tap did something. */
+  tap(sq: Sq, hero: number): boolean;
   hover(sq: Sq, hero: number): void;
   show(card: CardShow | null): void;
+  roll(r: Roll | null): void;
   /** Called after each event has been acted out. */
   told(ev: Ev): void;
 }
-interface Actor extends HeroModel { id: number; color: string; seat: number; sq: Sq; face: number; tag: HTMLElement; gone: boolean; hp: number }
+interface Actor extends HeroModel {
+  id: number; color: string; seat: number; sq: Sq; tag: HTMLElement; gone: boolean; hp: number;
+  /** Where it looks while it acts, and until when. The rest of the time it half turns to the camera. */
+  face: number; busy: number;
+  /** Where its badge is, next to where it wants to be. */
+  off: { x: number; y: number };
+}
 interface Loose { prop: Prop; item: Item; holder: number; sq: Sq; pos: T.Vector3; hop: number }
 
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const SIDE = new T.Vector3();
+
+/** The same shapes as the bases: circle, square, triangle. */
+const SHAPES = ['<circle cx="5" cy="5" r="4.4"/>', '<path d="M1 1H9V9H1Z"/>', '<path d="M5 .6 9.8 9.4H.2Z"/>'].map((x) => `<svg viewBox="0 0 10 10">${x}</svg>`);
+const LOW = new URLSearchParams(location.search).get('quality') === 'low';
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Stage {
   clock = new Clock();
   private renderer: T.WebGLRenderer;
   private scene = new T.Scene();
-  private camera = new T.PerspectiveCamera(34, 1, 0.5, 300);
+  rig = new Rig();
+  private camera = this.rig.camera;
   private composer: EffectComposer | null = null;
   private bloom: UnrealBloomPass | null = null;
   private sky = makeSky();
@@ -44,7 +62,6 @@ export class Stage {
   private items = new Map<number, Loose>();
   private fields = new Map<number, Prop & { f: Field }>();
   private skulls = new T.Group();
-  private die = makeDie();
   private pointer = new T.Group();
   private reticles: T.Group[] = [];
   private tags: HTMLElement;
@@ -54,18 +71,10 @@ export class Stage {
   private last = 0;
   private time = 0;
   private slow = 1;
-  private shake = 0;
   private bounds = { w: 1, h: 1 };
-  private inset = { top: 0, bottom: 0, left: 0, right: 0 };
-  private fit = { dist: 30, ahead: 0, right: 0 };
-  private look = { az: 0.35, el: 0.86, zoom: 1, pan: new T.Vector3() };
-  private now = { az: 0.35, el: 0.86, zoom: 1.5, pan: new T.Vector3(), focus: new T.Vector3(), close: 1 };
-  private aim = { focus: new T.Vector3(), close: 1 };
-  private lastDrag = -99;
-  private attractOn = false;
   private slowFrames = 0;
-  /** 2 = everything, 1 = softer edges, 0 = no bloom, -1 = no shadows. Drops by itself on slow machines; ?quality=low starts at the bottom. */
-  private quality = new URLSearchParams(location.search).get('quality') === 'low' ? -1 : 2;
+  /** 2 = everything, 1 = softer edges, 0 = no bloom, -1 = no shadows. Drops by itself on slow machines; ?quality=low starts at the bottom, and blurry. */
+  private quality = LOW ? -1 : 2;
   private dead = false;
   private selected = -1;
   private viewers: number[] = [];
@@ -95,10 +104,8 @@ export class Stage {
     sun.shadow.normalBias = 0.03;
     this.scene.add(this.sky.group, sun, new T.HemisphereLight('#E2ECFF', '#7C82C4', 1.55), this.world, this.fx.group, this.skulls);
 
-    this.die.visible = false;
-    this.fx.group.add(this.die);
-    const arrow = new Kit().cone(0.13, 0.24, GOLD, { turn: [Math.PI, 0, 0] }).fuse();
-    const ring = new T.Mesh(new T.RingGeometry(0.5, 0.56, 40), glow(GOLD, 1.7, { side: T.DoubleSide, transparent: true, depthWrite: false }));
+    const arrow = new Kit().cone(0.085, 0.16, GOLD, { turn: [Math.PI, 0, 0] }).fuse(0.012);
+    const ring = new T.Mesh(new T.RingGeometry(0.36, 0.41, 40), glow(GOLD, 1.7, { side: T.DoubleSide, transparent: true, depthWrite: false }));
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = 0.02;
     this.pointer.add(arrow, ring);
@@ -137,21 +144,23 @@ export class Stage {
     const box = this.canvas.parentElement!.getBoundingClientRect();
     const w = Math.max(2, box.width), h = Math.max(2, box.height);
     this.bounds = { w, h };
-    const dpr = Math.min(devicePixelRatio || 1, this.quality > 1 ? 2 : this.quality > 0 ? 1.25 : this.quality < 0 ? 0.75 : 1);
+    // Phones have fine screens, so a blurry picture is the last thing to accept there.
+    const dpr = Math.min(devicePixelRatio || 1, LOW ? 0.75 : [1.25, 1.5, 1.75, 2][this.quality + 1]!);
     this.renderer.setPixelRatio(dpr);
+    setPrint(dpr);
     this.renderer.setSize(w, h, false);
     this.composer?.setPixelRatio(dpr);
     this.composer?.setSize(w, h);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.rig.resize(w, h);
   }
   /** Space covered by panels, so the board stays in the open part of the screen. */
-  setInsets(i: Partial<Stage['inset']>) { this.inset = { ...this.inset, ...i }; }
+  setInsets(i: Parameters<Rig['setInsets']>[0]) { this.rig.setInsets(i); }
 
   /** Slow machine: give up sharpness first, then bloom, then shadows. */
   private watchSpeed(dt: number) {
     if (document.hidden || dt > 0.4) return;
-    this.slowFrames = dt > 0.034 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.5);
+    // A phone that saves power draws 30 frames a second on purpose. That is not slow.
+    this.slowFrames = dt > 0.042 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.5);
     if (this.slowFrames < 45 || this.quality < 0) return;
     this.slowFrames = 0;
     this.quality--;
@@ -173,168 +182,78 @@ export class Stage {
     this.fx.tick(dt);
     this.sky.tick(t);
     this.board?.tick(t, dt);
+    this.board?.face(this.rig.az);
     this.moveItems(dt, t);
     for (const f of this.fields.values()) f.tick(t, this.camera);
     for (const a of this.actors.values()) {
-      a.tick(t);
-      const turn = Math.atan2(Math.sin(a.face - a.body.rotation.y), Math.cos(a.face - a.body.rotation.y));
+      a.tick(t, dt, this.rig.az, this.rig.el);
+      // Facing means nothing in the rules, so resting heroes show their faces and not their backs.
+      const past = wrap(a.face - this.rig.az);
+      const want = t < a.busy ? a.face : this.rig.az + Math.max(-0.5, Math.min(0.5, past));
+      const turn = wrap(want - a.body.rotation.y);
       a.body.rotation.y += turn * Math.min(1, dt * 12);
     }
     const chosen = this.actors.get(this.selected);
     this.pointer.visible = !!chosen && !chosen.gone && chosen.root.visible;
     if (chosen) {
       this.pointer.position.copy(chosen.root.position);
-      this.pointer.children[0]!.position.y = chosen.tall + 0.62 + Math.sin(t * 4) * 0.07;
+      this.pointer.children[0]!.position.y = chosen.tall + 0.36 + Math.sin(t * 4) * 0.05;
       this.pointer.children[0]!.rotation.y = t * 2;
       this.pointer.children[1]!.scale.setScalar(1 + Math.sin(t * 4) * 0.03);
     }
+    for (const g of this.goals) if (g.beam) { g.beam.scale.set(1, 1 + Math.sin(t * 2) * 0.06, 1); g.beam.dim([...this.actors.values()].some((a) => !a.gone && a.sq === g.sq)); }
     for (const r of this.reticles) { r.rotation.y = t * 0.9; r.scale.setScalar(1 + Math.sin(t * 5) * 0.06); }
-    this.moveCamera(dt);
-    this.moveTags();
+    this.rig.tick(dt);
+    this.moveTags(dt);
     if (this.composer) this.composer.render(dt);
     else this.renderer.render(this.scene, this.camera);
   };
 
   // -------------------------------------------------------------------- camera
 
-  private moveCamera(dt: number) {
-    const { now, look, aim } = this;
-    if (this.attractOn) look.az += dt * 0.09;
-    const k = 1 - Math.exp(-dt * 6), slow = 1 - Math.exp(-dt * 3.2);
-    now.az += (look.az - now.az) * k;
-    now.el += (look.el - now.el) * k;
-    now.zoom += (look.zoom - now.zoom) * k;
-    now.pan.lerp(look.pan, k);
-    now.focus.lerp(aim.focus, slow);
-    now.close += (aim.close - now.close) * slow;
-
-    // Pull back until every corner of the board fits in the part of the screen no panel covers.
-    const { w, h } = this.bounds;
-    const open = { w: Math.max(200, w - this.inset.left - this.inset.right), h: Math.max(180, h - this.inset.top - this.inset.bottom) };
-    const half = Math.tan((this.camera.fov * Math.PI) / 360);
-    const back = new T.Vector3(Math.sin(now.az) * Math.cos(now.el), Math.sin(now.el), Math.cos(now.az) * Math.cos(now.el));
-    const right = new T.Vector3(Math.cos(now.az), 0, -Math.sin(now.az));
-    const up = back.clone().cross(right);
-    // Perspective makes the near edge bigger, so the board is also slid until the gaps around it are even.
-    const ahead = new T.Vector3(-Math.sin(now.az), 0, -Math.cos(now.az));
-    const f = this.fit;
-    for (let n = 0; n < 3; n++) {
-      let [x0, x1, y0, y1] = [9, -9, 9, -9];
-      for (const x of [-1, 1]) for (const z of [-1, 1]) for (const y of [0, 1.5]) {
-        const c = new T.Vector3((x * (COLS + 1)) / 2, y, (z * (ROWS + 1)) / 2);
-        if (y) { c.x *= 0.86; c.z *= 0.86; }
-        c.addScaledVector(ahead, -f.ahead).addScaledVector(right, -f.right);
-        const deep = Math.max(1, f.dist - c.dot(back));
-        const u = c.dot(right) / deep / (half * (open.w / h)), v = c.dot(up) / deep / (half * (open.h / h));
-        x0 = Math.min(x0, u); x1 = Math.max(x1, u); y0 = Math.min(y0, v); y1 = Math.max(y1, v);
-      }
-      f.ahead += ((y0 + y1) / 2) * f.dist * half * (open.h / h) / Math.max(0.35, Math.sin(now.el));
-      f.right += ((x0 + x1) / 2) * f.dist * half * (open.w / h);
-      f.ahead = Math.min(6, Math.max(-6, f.ahead)); f.right = Math.min(6, Math.max(-6, f.right));
-      f.dist = Math.min(120, Math.max(8, f.dist * Math.max((x1 - x0) / 2, (y1 - y0) / 2) * 1.035));
-    }
-    const dist = f.dist * now.zoom * now.close;
-    const target = now.pan.clone().add(now.focus).addScaledVector(ahead, f.ahead * Math.min(1, now.close * now.zoom)).addScaledVector(right, f.right * Math.min(1, now.close * now.zoom));
-    this.camera.position.copy(target).addScaledVector(back, dist);
-    if (this.shake > 0.001 && !calm()) {
-      const s = this.shake * 0.16;
-      this.camera.position.x += (Math.random() - 0.5) * s;
-      this.camera.position.y += (Math.random() - 0.5) * s;
-      this.shake *= Math.exp(-dt * 7);
-    }
-    this.camera.lookAt(target);
-    this.camera.setViewOffset(w, h, (this.inset.right - this.inset.left) / 2, (this.inset.bottom - this.inset.top) / 2, w, h);
-    this.camera.updateMatrixWorld();
-  }
   /** Sits behind the given team's base. */
   viewFrom(faction: number, snap = false) {
     const p = BASES[faction] === undefined ? new T.Vector3(0, 0, 1) : place(BASES[faction]!);
-    this.look.az = Math.atan2(p.x * 0.2, p.z);
-    this.look.el = this.bounds.w > this.bounds.h ? 0.72 : 0.92; this.look.zoom = 1; this.look.pan.set(0, 0, 0);
-    // Take the short way round.
-    while (this.now.az - this.look.az > Math.PI) this.now.az -= Math.PI * 2;
-    while (this.now.az - this.look.az < -Math.PI) this.now.az += Math.PI * 2;
-    if (snap) { this.now.az = this.look.az; this.now.el = this.look.el; }
+    // Upright phones look at the board squarely and from higher up, because that fills the screen best.
+    if (this.bounds.h > this.bounds.w) this.rig.sitAt(p.z < 0 ? Math.PI : 0, 1.08, snap);
+    else this.rig.sitAt(Math.atan2(p.x * 0.2, p.z), 0.8, snap);
   }
-  attract(on: boolean) {
-    this.attractOn = on;
-    if (on) { this.look.el = 0.5; this.look.zoom = 0.94; }
+  attract(on: boolean) { this.rig.attract = on; }
+  /** Moves the camera to a hero and the squares around it. */
+  goToHero(id: number, force = false) {
+    const a = this.actors.get(id);
+    if (a && !a.gone) this.rig.goTo(patch(a.root.position, 2.3), force);
   }
-  private closeUp(at: T.Vector3 | null, zoom = 0.72) {
-    if (!at || calm() || this.time - this.lastDrag < 3) { this.aim.focus.set(0, 0, 0); this.aim.close = 1; return; }
-    this.aim.focus.copy(at).multiplyScalar(0.62);
-    this.aim.close = this.attractOn ? 0.5 + zoom * 0.5 : zoom;
-  }
+  /** Makes sure all of these squares are in the picture. */
+  goToAll(list: Sq[]) { this.rig.goTo(list.flatMap((q) => patch(place(q), 0.6))); }
+  goToSquare(s: Sq) { this.rig.goTo(patch(place(s), 2.3), true); }
+  /** Shows the players where something happens. Null goes back to where they were looking. */
+  private look(...at: T.Vector3[]) { this.rig.watch(at.length ? at.flatMap((p) => patch(p, 1.5)) : null); }
 
   // --------------------------------------------------------------------- input
 
   private listen() {
-    const c = this.canvas;
-    const held = new Map<number, { x: number; y: number }>();
-    let start = { x: 0, y: 0, t: 0 };
-    let moved = false;
-    let spread = 0;
-    c.addEventListener('pointerdown', (e) => {
-      c.setPointerCapture(e.pointerId);
-      held.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (held.size === 1) { start = { x: e.clientX, y: e.clientY, t: performance.now() }; moved = false; } else moved = true;
-      spread = 0;
-    });
-    c.addEventListener('pointermove', (e) => {
-      const p = held.get(e.pointerId);
-      if (!p) { if (e.pointerType === 'mouse') { const at = this.pick(e); this.hooks.hover(at.sq, at.hero); } return; }
-      const dx = e.clientX - p.x, dy = e.clientY - p.y;
-      p.x = e.clientX; p.y = e.clientY;
-      if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 7) moved = true;
-      if (!moved) return;
-      this.lastDrag = this.time;
-      if (held.size === 2) {
-        const [a, b] = [...held.values()] as [{ x: number; y: number }, { x: number; y: number }];
-        const d = Math.hypot(a.x - b.x, a.y - b.y);
-        if (spread) this.zoomBy(spread / d);
-        spread = d;
-        this.panBy(dx / 2, dy / 2);
-      } else if (e.buttons & 2 || e.shiftKey) this.panBy(dx, dy);
-      else {
-        this.look.az -= dx * 0.006;
-        this.look.el = Math.min(1.5, Math.max(0.22, this.look.el + dy * 0.005));
-      }
-    });
-    const up = (e: PointerEvent) => {
-      if (!held.delete(e.pointerId)) return;
-      if (e.type === 'pointerup' && !moved && performance.now() - start.t < 700) { const at = this.pick(e); this.hooks.tap(at.sq, at.hero); }
+    this.rig.listen(this.canvas);
+    this.rig.onTap = (x, y) => {
+      const at = this.pick(x, y);
+      return this.hooks.tap(at.sq, at.hero);
     };
-    c.addEventListener('pointerup', up);
-    c.addEventListener('pointercancel', up);
-    c.addEventListener('pointerleave', () => this.hooks.hover(-1, -1));
-    c.addEventListener('contextmenu', (e) => e.preventDefault());
-    c.addEventListener('wheel', (e) => { e.preventDefault(); this.lastDrag = this.time; this.zoomBy(Math.exp(e.deltaY * 0.0011)); }, { passive: false });
-  }
-  zoomBy(k: number) { this.look.zoom = Math.min(1.7, Math.max(0.3, this.look.zoom * k)); }
-  turnBy(a: number) { this.look.az += a; this.lastDrag = this.time; }
-  tiltBy(a: number) { this.look.el = Math.min(1.5, Math.max(0.22, this.look.el + a)); }
-  private panBy(dx: number, dy: number) {
-    const s = 0.017 * this.look.zoom;
-    const { az } = this.look;
-    this.look.pan.x += (-dx * Math.cos(az) - dy * Math.sin(az)) * s;
-    this.look.pan.z += (dx * Math.sin(az) - dy * Math.cos(az)) * s;
-    this.look.pan.clampLength(0, 7);
+    this.rig.onHover = (x, y, away) => { if (away) this.hooks.hover(-1, -1); else { const at = this.pick(x, y); this.hooks.hover(at.sq, at.hero); } };
   }
   private ray = new T.Raycaster();
-  private pick(e: { clientX: number; clientY: number }): { sq: Sq; hero: number } {
-    const box = this.canvas.getBoundingClientRect();
-    this.ray.setFromCamera(new T.Vector2(((e.clientX - box.left) / box.width) * 2 - 1, -((e.clientY - box.top) / box.height) * 2 + 1), this.camera);
+  private pick(x: number, y: number): { sq: Sq; hero: number } {
+    this.ray.setFromCamera(new T.Vector2((x / this.bounds.w) * 2 - 1, 1 - (y / this.bounds.h) * 2), this.camera);
     // The nearest hero whose outline (a capsule) the ray passes through.
     let hero: Actor | null = null;
     let best = Infinity;
     for (const a of this.actors.values()) {
       if (a.gone) continue;
-      const lo = a.root.position.clone(); lo.y += 0.15;
-      const hi = lo.clone(); hi.y += a.tall - 0.1;
+      const lo = a.root.position.clone(); lo.y += 0.1;
+      const hi = lo.clone(); hi.y += a.tall - 0.2;
       const on = new T.Vector3();
       const gap = Math.sqrt(this.ray.ray.distanceSqToSegment(lo, hi, on));
       const d = on.distanceTo(this.ray.ray.origin);
-      if (gap < 0.36 && d < best) { best = d; hero = a; }
+      if (gap < (this.rig.small ? 0.34 : 0.28) && d < best) { best = d; hero = a; }
     }
     const hit = this.ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
     let sq = -1;
@@ -348,10 +267,55 @@ export class Stage {
     return { sq, hero: -1 };
   }
 
+  /** A small picture of some heroes in an art style, for the page where you pick one. */
+  portrait(look: Look): string {
+    const w = 420, h = 230;
+    const scene = new T.Scene();
+    scene.background = new T.Color('#22307a');
+    const sun = new T.DirectionalLight('#FFF1D8', 2.25);
+    sun.position.set(3, 7, 6);
+    scene.add(sun, new T.HemisphereLight('#E2ECFF', '#7C82C4', 1.55));
+    for (const [n, [name, team]] of ([['Dollop', 1], ['Stoke', 0], ['Volta', 3], ['Bit', 2]] as const).entries()) {
+      const f = look.make(name, FACTIONS[team]!.color);
+      const hold = new T.Group();
+      hold.add(f.node);
+      hold.scale.setScalar(1 / f.tall);
+      hold.position.set((n - 1.5) * 0.78, 0, n === 1 || n === 2 ? 0.1 : -0.1);
+      hold.rotation.y = 0.25;
+      f.tick?.(0, 9, { face: 0.25, az: 0, el: 0.1 });
+      scene.add(hold);
+    }
+    const cam = new T.PerspectiveCamera(20, w / h, 0.1, 30);
+    cam.position.set(0, 0.85, 5.1);
+    cam.lookAt(0, 0.52, 0);
+    const rt = new T.WebGLRenderTarget(w, h, { samples: 4 });
+    const px = new Uint8Array(w * h * 4);
+    const { autoUpdate } = this.renderer.shadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    setPrint(1);
+    this.renderer.setRenderTarget(rt);
+    this.renderer.render(scene, cam);
+    this.renderer.readRenderTargetPixels(rt, 0, 0, w, h, px);
+    this.renderer.setRenderTarget(null);
+    this.renderer.shadowMap.autoUpdate = autoUpdate;
+    setPrint(this.renderer.getPixelRatio());
+    rt.dispose();
+    scene.traverse((m) => { if (m instanceof T.Mesh) m.geometry.dispose(); });
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d')!;
+    const img = g.createImageData(w, h);
+    // The picture comes out upside down and without screen gamma.
+    for (let y = 0; y < h; y++) for (let x = 0; x < w * 4; x++) { const v = px[(h - 1 - y) * w * 4 + x]!; img.data[y * w * 4 + x] = x % 4 === 3 ? 255 : 255 * (v / 255) ** (1 / 2.2); }
+    g.putImageData(img, 0, 0);
+    return c.toDataURL('image/jpeg', 0.9);
+  }
+
   // --------------------------------------------------------------- highlighting
 
   /** Lights up squares. `aim` squares also get spinning brackets; notes appear above heroes. */
-  mark(o: { squares?: Map<Sq, Tint>; aim?: Sq[]; prefer?: Iterable<Sq>; selected?: number; notes?: Map<number, string> }) {
+  mark(o: { aiming?: boolean; squares?: Map<Sq, Tint>; aim?: Sq[]; prefer?: Iterable<Sq>; selected?: number; notes?: Map<number, string> }) {
+    this.aiming = !!o.aiming;
     this.board?.paintSquares(o.squares ?? new Map());
     this.prefer = new Set(o.prefer ?? []);
     this.selected = o.selected ?? -1;
@@ -400,15 +364,18 @@ export class Stage {
     for (const f of this.fields.values()) this.scene.remove(f.root);
     this.fields.clear();
     this.skulls.clear();
+    this.showGoals([]);
     this.board = new Board(this.env, s.cfg.seats.map((x) => x.faction));
     this.world.add(this.board.group);
-    let n = s.cfg.arena * 3;
-    for (const p of ARENAS[s.cfg.arena]!.pillars) { const g = makePillar(n++); g.position.copy(place(p)); this.world.add(g); }
+    const { pillars } = ARENAS[s.cfg.arena]!;
+    for (const p of pillars) { const g = makeWall(p, pillars); g.position.copy(place(p)); this.world.add(g); }
     this.selected = -1;
     this.mark({});
     this.sync(s);
   }
   setViewers(v: number[]) { this.viewers = v; }
+  /** Puts every hero in the art style that is chosen now. Safe at any moment. */
+  dress() { for (const a of this.actors.values()) a.dress(); }
 
   sync(s: State) {
     for (const h of s.heroes) {
@@ -419,13 +386,13 @@ export class Stage {
         const tag = document.createElement('div');
         tag.className = 'tag';
         tag.style.setProperty('--team', FACTIONS[faction]!.color);
-        tag.innerHTML = '<i></i><b></b><span></span>';
+        tag.innerHTML = `<i></i><b>${SHAPES[h.idx] ?? ''}<em></em></b><span></span><u></u>`;
         tag.querySelector('span')!.textContent = h.name;
         this.tags.append(tag);
-        a = Object.assign(m, { id: h.id, color: FACTIONS[faction]!.color, seat: h.seat, sq: h.sq, face: 0, tag, gone: false, hp: h.hp });
+        a = Object.assign(m, { id: h.id, color: FACTIONS[faction]!.color, seat: h.seat, sq: h.sq, face: 0, busy: 0, off: { x: 0, y: 0 }, tag, gone: false, hp: h.hp });
         const p = place(h.sq);
         a.face = Math.atan2(-p.x, -p.z);
-        a.body.rotation.y = a.face;
+        a.body.rotation.y = this.rig.az;
         this.actors.set(h.id, a);
         this.world.add(a.root);
       }
@@ -435,7 +402,7 @@ export class Stage {
       a.root.position.copy(place(h.sq));
       a.root.rotation.set(0, 0, 0);
       a.root.scale.setScalar(1);
-      a.body.position.set(0, 0.09, 0);
+      a.body.position.set(0, FOOT, 0);
       a.body.scale.setScalar(1);
       a.body.rotation.x = a.body.rotation.z = 0;
       this.showHp(a, h.hp, h.maxHp);
@@ -453,15 +420,15 @@ export class Stage {
   private showHp(a: Actor, hp: number, max: number) {
     a.hp = hp;
     a.setHp(hp, max);
-    a.tag.querySelector('b')!.textContent = String(hp);
+    a.tag.querySelector('em')!.textContent = String(hp);
     a.tag.classList.toggle('low', hp <= 2);
   }
   private addSkull(sq: Sq, color: string) {
     const g = makeSkull(color);
     g.position.copy(place(sq));
-    g.position.x -= 0.27; g.position.z += 0.27;
+    g.position.x -= 0.3; g.position.z += 0.3;
     g.rotation.y = 0.5;
-    g.scale.setScalar(0.6);
+    g.scale.setScalar(0.5);
     this.skulls.add(g);
   }
   private icon(card: string, color: string) { const c = cardOf(card); return iconTexture(c.icon, this.icons[c.icon] ?? '', color); }
@@ -484,7 +451,7 @@ export class Stage {
     for (const l of this.items.values()) {
       const r = l.prop.root;
       l.prop.tick(t, this.camera);
-      let size = 1;
+      let size = 0.82;
       let stiff = 9;
       const goal = SIDE;
       const flag = l.item.kind === 'flag';
@@ -494,14 +461,14 @@ export class Stage {
         const n = hands.get(l.holder) ?? 0;
         hands.set(l.holder, n + 1);
         if (flag) {
-          goal.set(-0.12 + n * 0.12, 0.22, -0.27).applyAxisAngle(T.Object3D.DEFAULT_UP, a.body.rotation.y);
-          size = 0.95;
+          goal.set(-0.14 + n * 0.1, 0.12, -0.16).applyAxisAngle(T.Object3D.DEFAULT_UP, a.body.rotation.y);
+          size = 0.84;
         } else {
           const turn = t * 0.5 + n * 2.1 + l.holder;
-          goal.set(Math.cos(turn) * 0.5, 0.02, Math.sin(turn) * 0.5);
-          size = 0.42;
+          goal.set(Math.cos(turn) * 0.38, 0.02, Math.sin(turn) * 0.38);
+          size = 0.32;
         }
-        goal.add(a.root.position).add(new T.Vector3(0, a.body.position.y - 0.09, 0));
+        goal.add(a.root.position).add(new T.Vector3(0, a.body.position.y - FOOT, 0));
         stiff = l.hop > 0 ? 7 : 30;
         r.visible = a.root.visible;
       } else {
@@ -513,7 +480,7 @@ export class Stage {
         if (crowded || many > 1) {
           const c = [[-0.3, -0.3], [0.3, -0.3], [0.3, 0.3], [-0.3, 0.3]][n % 4]!;
           goal.x += c[0]!; goal.z += c[1]!;
-          size = flag ? 0.85 : 0.6;
+          size = flag ? 0.7 : 0.46;
         }
         r.visible = true;
       }
@@ -535,18 +502,81 @@ export class Stage {
     return made;
   }
 
-  private moveTags() {
+  /** Puts the badges over the heads. Badges that would overlap move apart, and a stem shows whose they are. */
+  private moveTags(dt: number) {
     const v = new T.Vector3();
     const { w, h } = this.bounds;
+    const size = Math.min(1.12, Math.max(0.74, h / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * this.camera.position.length()) / 52));
+    if (Math.abs(size - this.tagSize) > 0.01) { this.tagSize = size; this.tags.style.setProperty('--s', size.toFixed(2)); }
+    const boxes: { el: HTMLElement; off: { x: number; y: number }; ax: number; ay: number; x: number; y: number; w: number; h: number; z: number }[] = [];
+    const put = (el: HTMLElement, off: { x: number; y: number }, at: T.Vector3, wide: number, high: number) => {
+      v.copy(at).project(this.camera);
+      const x = ((v.x + 1) / 2) * w, y = ((1 - v.y) / 2) * h;
+      const out = x < -30 || x > w + 30 || y < -30 || y > h + 60;
+      el.style.display = out ? 'none' : '';
+      if (!out) boxes.push({ el, off, ax: x, ay: y, x: 0, y: 0, w: wide + 4, h: high + 4, z: v.z });
+    };
     for (const a of this.actors.values()) {
-      const off = a.gone || !a.root.visible;
-      a.tag.style.display = off ? 'none' : '';
-      if (off) continue;
-      v.copy(a.root.position); v.y += a.body.position.y + a.tall + 0.1;
-      v.project(this.camera);
-      a.tag.style.transform = `translate(${(((v.x + 1) / 2) * w).toFixed(1)}px, ${(((1 - v.y) / 2) * h).toFixed(1)}px)`;
-      a.tag.style.zIndex = String(Math.round((1 - v.z) * 10000));
+      if (a.gone || !a.root.visible) { a.tag.style.display = 'none'; continue; }
+      put(a.tag, a.off, v.copy(a.root.position).setY(a.root.position.y + a.body.position.y - FOOT + a.tall + 0.05), 35 * size, 22 * size);
     }
+    for (const g of this.goals) {
+      // While somebody aims, only the targets matter.
+      if (this.aiming) { g.el.style.display = 'none'; continue; }
+      const l = g.item >= 0 ? this.items.get(g.item) : null;
+      const holder = l && l.holder >= 0 ? this.actors.get(l.holder) : null;
+      const p = l ? v.copy(l.prop.root.position) : v.copy(place(g.sq));
+      if (l) p.y += holder ? holder.tall + 0.34 : 1.05;
+      // The home label lies in front of the base, out of the way of whoever stands on it.
+      else p.add(new T.Vector3(Math.sin(this.rig.az), 0, Math.cos(this.rig.az)).multiplyScalar(0.86));
+      put(g.el, g.off, p, g.wide, 26);
+    }
+    for (let n = 0; n < 14; n++) {
+      let clean = true;
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i]!, b = boxes[j]!;
+        const dx = b.ax + b.x - a.ax - a.x, dy = b.ay + b.y - a.ay - a.y;
+        const ox = (a.w + b.w) / 2 - Math.abs(dx), oy = (a.h + b.h) / 2 - Math.abs(dy);
+        if (ox <= 0 || oy <= 0) continue;
+        clean = false;
+        if (ox < oy * 1.4) { const k = (ox / 2 + 0.3) * (dx < 0 ? -1 : 1); a.x -= k; b.x += k; } else { const k = (oy / 2 + 0.3) * (dy < 0 ? -1 : 1); a.y -= k; b.y += k; }
+      }
+      if (clean) break;
+    }
+    const k = 1 - Math.exp(-dt * 14);
+    for (const b of boxes) {
+      b.off.x += (b.x - b.off.x) * k;
+      b.off.y += (b.y - b.off.y) * k;
+      const { x, y } = b.off;
+      b.el.style.transform = `translate(${(b.ax + x).toFixed(1)}px, ${(b.ay + y).toFixed(1)}px)`;
+      b.el.style.zIndex = String(Math.round((1 - b.z) * 10000));
+      const stem = b.el.lastElementChild as HTMLElement;
+      const far = Math.hypot(x, y);
+      stem.style.display = far > 5 ? '' : 'none';
+      if (far > 5) stem.style.transform = `rotate(${Math.atan2(x, -y).toFixed(3)}rad) scaleY(${far.toFixed(1)})`;
+    }
+  }
+  private aiming = false;
+  private tagSize = 0;
+  private goals: { item: number; sq: Sq; el: HTMLElement; off: { x: number; y: number }; wide: number; beam: ReturnType<typeof makeBeam> | null }[] = [];
+  private goalKey = '';
+  /** Shows the player what to bring where: labels that follow flags, and a column of light on the home base. */
+  showGoals(list: { item: number; sq: Sq; text: string; color: string }[]) {
+    const key = JSON.stringify(list);
+    if (key === this.goalKey) return;
+    this.goalKey = key;
+    for (const g of this.goals) { g.el.remove(); if (g.beam) this.scene.remove(g.beam); }
+    this.goals = list.map((g) => {
+      const el = document.createElement('div');
+      el.className = 'spot';
+      el.style.setProperty('--team', g.color);
+      el.innerHTML = '<b></b><u></u>';
+      el.firstElementChild!.textContent = g.text;
+      this.tags.append(el);
+      let beam: ReturnType<typeof makeBeam> | null = null;
+      if (g.item < 0) { beam = makeBeam(g.color); beam.position.copy(place(g.sq)); this.scene.add(beam); }
+      return { item: g.item, sq: g.sq, el, off: { x: 0, y: 0 }, wide: g.text.length * 7.6 + 20, beam };
+    });
   }
 
   // ------------------------------------------------------------------ the acting
@@ -565,7 +595,8 @@ export class Stage {
       if (shot && ev.e !== 'roll' && ev.e !== 'reveal' && ev.e !== 'slide') await launch(true);
       switch (ev.e) {
         case 'turn': {
-          this.closeUp(null);
+          // On a small screen, going back to the whole board between turns would only be more to follow.
+          if (!this.rig.small) this.look();
           const seat = after.seats[ev.seat]!;
           const f = FACTIONS[seat.faction]!;
           const at = BASES[seat.faction] === undefined ? new T.Vector3() : place(BASES[seat.faction]!);
@@ -580,8 +611,8 @@ export class Stage {
           const a = this.actors.get(ev.h)!;
           shot = { ...ev };
           const to = place(ev.to);
-          if (ev.to !== a.sq) a.face = Math.atan2(to.x - a.root.position.x, to.z - a.root.position.z);
-          this.closeUp(a.root.position.clone().lerp(to, 0.5), 0.62);
+          if (ev.to !== a.sq) this.turn(a, a.root.position, to);
+          this.look(a.root.position, to);
           if (ev.card) this.hooks.show({ hero: ev.h, card: ev.card, how: 'used' });
           sound.windup();
           await this.clock.run(ev.card ? 0.42 : 0.24, (k) => { const c = Math.sin(k * Math.PI * 0.5); a.body.scale.set(1 + c * 0.13, 1 - c * 0.17, 1 + c * 0.13); });
@@ -589,7 +620,8 @@ export class Stage {
         }
         case 'roll': {
           const v = this.actors.get(ev.v)!;
-          await this.throwDie(ev.h, v, ev.die, ev.need, ev.hit);
+          this.look(this.actors.get(ev.h)!.root.position, v.root.position);
+          await this.rollDie(ev.h, ev.v, ev.die, ev.need, ev.hit);
           if (shot) await launch(ev.hit, v);
           else if (!ev.hit) this.dodge(v);
           break;
@@ -711,26 +743,27 @@ export class Stage {
       this.hooks.told(ev);
     }
     await launch(true);
-    for (const a of this.actors.values()) { a.body.scale.setScalar(1); a.body.position.set(0, 0.09, 0); }
+    for (const a of this.actors.values()) { a.body.scale.setScalar(1); a.body.position.set(0, FOOT, 0); }
     this.sync(after);
   }
-  rest() { this.closeUp(null); this.hooks.show(null); }
+  rest() { this.look(); this.hooks.show(null); this.hooks.roll(null); }
 
-  private mid(a: Actor) { return a.root.position.clone().add(new T.Vector3(0, 0.6, 0)); }
+  private turn(a: Actor, from: T.Vector3, to: T.Vector3) { a.face = Math.atan2(to.x - from.x, to.z - from.z); a.busy = this.time + 1.1; }
+  private mid(a: Actor) { return a.root.position.clone().add(new T.Vector3(0, a.tall * 0.52, 0)); }
   private above(a: Actor, more = 0.25) { return a.root.position.clone().add(new T.Vector3(0, a.tall + more, 0)); }
 
   private async walk(id: number, path: Sq[], hop: boolean, ghost: boolean) {
     const a = this.actors.get(id)!;
     for (const to of path) {
       const from = a.root.position.clone(), goal = place(to);
-      a.face = Math.atan2(goal.x - from.x, goal.z - from.z);
-      this.closeUp(goal, 0.82);
+      this.turn(a, from, goal);
+      this.look(from, goal);
       sound.hop();
       const high = hop ? 1.7 : 0.38;
       await this.clock.run(hop ? 0.34 : 0.22, (k) => {
         a.root.position.lerpVectors(from, goal, k);
         const up = Math.sin(k * Math.PI);
-        a.body.position.y = 0.09 + up * (ghost ? 0.12 : high);
+        a.body.position.y = FOOT + up * (ghost ? 0.12 : high);
         a.body.scale.set(1 - up * 0.07, 1 + up * 0.11, 1 - up * 0.07);
         a.body.rotation.x = Math.sin(k * Math.PI) * 0.16;
         if (ghost) a.body.position.x = Math.sin(k * 20) * 0.04;
@@ -743,28 +776,15 @@ export class Stage {
     await this.clock.run(0.1, (k) => { const s = Math.sin(k * Math.PI) * 0.12; a.body.scale.set(1 + s, 1 - s, 1 + s); });
   }
 
-  private async throwDie(by: number, v: Actor, n: number, need: number, hit: boolean) {
-    const a = this.actors.get(by)!;
-    const from = this.mid(a);
-    const side = new T.Vector3(Math.cos(this.now.az), 0, -Math.sin(this.now.az));
-    const to = v.root.position.clone().addScaledVector(side, 0.95).add(new T.Vector3(Math.sin(this.now.az), 0, Math.cos(this.now.az)).multiplyScalar(0.55));
-    to.x = Math.max(-5, Math.min(5, to.x)); to.z = Math.max(-6, Math.min(6, to.z)); to.y = 0.3;
-    const d = this.die;
-    const last = dieUp(n, this.now.az + 0.25);
-    const wild = new T.Quaternion();
-    const axis = new T.Vector3(0.7, 0.3, 0.6).normalize();
-    d.visible = !this.clock.rush;
+  /** The die is rolled on the panel, not on the board, so nothing gets in its way. */
+  private async rollDie(by: number, at: number, die: number, need: number, hit: boolean) {
+    if (this.clock.rush) return;
+    const r = { by, at, die, need, hit };
     sound.dice();
-    await this.clock.run(0.62, (k) => {
-      d.position.lerpVectors(from, to, ease.out(k));
-      d.position.y = 0.3 + (1 - ease.bounce(k)) * 1.5;
-      wild.setFromAxisAngle(axis, (1 - k) ** 2 * 15);
-      d.quaternion.copy(last).multiply(wild);
-      d.scale.setScalar(Math.min(1, k * 5));
-    });
-    this.fx.word(to.clone().setY(1.05), need > 1 ? `${n} ${hit ? 'hits' : 'misses'}` : String(n), hit ? '#7CF29A' : '#FF8B8B', { burst: false, size: 0.42, life: 0.9, rise: 0.25 });
-    await this.clock.wait(0.3);
-    void this.clock.wait(0.45).then(() => this.clock.run(0.15, (k) => d.scale.setScalar(1 - k))).then(() => { d.visible = false; });
+    this.hooks.roll({ ...r, landed: false });
+    await this.clock.wait(0.6);
+    this.hooks.roll({ ...r, landed: true });
+    await this.clock.wait(0.42);
   }
 
   private async shoot(s: { h: number; card: string | null; from: Sq; to: Sq; type: keyof typeof TYPE_COLOR }, hit: boolean, victim?: Actor) {
@@ -773,7 +793,7 @@ export class Stage {
     const color = TYPE_COLOR[s.type];
     const from = this.mid(a);
     const end = victim ? this.mid(victim) : place(s.to, 0.55);
-    if (!hit) end.add(new T.Vector3(Math.cos(this.now.az) * 0.7, 0.75, 0)).add(end.clone().sub(from).setY(0).multiplyScalar(0.3));
+    if (!hit) end.add(new T.Vector3(Math.cos(this.rig.az) * 0.7, 0.75, 0)).add(end.clone().sub(from).setY(0).multiplyScalar(0.3));
     const settle = () => void this.clock.run(0.16, (k) => { const c = 1 - k; a.body.scale.set(1 + c * 0.1, 1 - c * 0.1, 1 + c * 0.1); });
     const aim = st?.aim ?? 'touch';
     if (aim === 'ally' || aim === 'open-square') { settle(); if (!st?.heal) this.fx.ring(place(s.to), color, 1); return; }
@@ -781,7 +801,7 @@ export class Stage {
       const size = (st!.area - 1) / 2 + 0.6;
       const hue = s.type === 'mental' ? color : GOLD;
       sound[s.type]();
-      this.shake = Math.max(this.shake, 0.6);
+      this.rig.shake(0.6);
       for (let i = 0; i < 3; i++) { this.fx.ring(a.root.position.clone().setY(0.25 + i * 0.3), hue, size, 0.5 + i * 0.08); await this.clock.wait(0.07); }
       this.board?.wave(a.root.position, hue, 1.2);
       settle();
@@ -793,9 +813,9 @@ export class Stage {
       const reach = Math.min(0.55, dir.length() * 0.5);
       dir.normalize();
       const local = dir.clone().multiplyScalar(reach);
-      await this.clock.run(0.1, (k) => { a.body.position.set(local.x * k, 0.09 + 0.08 * k, local.z * k); a.body.scale.set(0.93, 1.09, 0.93); }, ease.in);
+      await this.clock.run(0.1, (k) => { a.body.position.set(local.x * k, FOOT + 0.08 * k, local.z * k); a.body.scale.set(0.93, 1.09, 0.93); }, ease.in);
       if (hit) this.impact(end, s.type); else sound.whoosh();
-      void this.clock.run(0.22, (k) => { a.body.position.set(local.x * (1 - k), 0.09, local.z * (1 - k)); a.body.scale.setScalar(1); }, ease.out);
+      void this.clock.run(0.22, (k) => { a.body.position.set(local.x * (1 - k), FOOT, local.z * (1 - k)); a.body.scale.setScalar(1); }, ease.out);
       if (!hit && victim) this.dodge(victim);
       return;
     }
@@ -822,7 +842,7 @@ export class Stage {
     if (type === 'mental') {
       for (let i = 0; i < 3; i++) { const m = new T.Mesh(new T.TorusGeometry(0.16 + i * 0.07, 0.025, 8, 28), glow('#FF7AE0', 1.7)); m.position.z = -i * 0.16; g.add(m); }
       const h = new T.Group();
-      g.rotation.y = this.now.az;
+      g.rotation.y = this.rig.az;
       h.add(g);
       return h;
     }
@@ -845,19 +865,19 @@ export class Stage {
     this.fx.flash(at, c, 0.75);
     this.fx.sparks.burst(at, [c, '#ffffff', GOLD], 26, { speed: 3.4, up: 2.8, bright: 1.4 });
     this.fx.word(at.clone().add(new T.Vector3(0, 0.85, 0)), wordFor(type), { hard: '#E9573F', sharp: '#3C6CF0', energy: '#1597D6', mental: '#C43FC0', stun: '#E39B12' }[type]);
-    this.shake = Math.max(this.shake, 0.9);
+    this.rig.shake(0.9);
   }
   private dodge(v: Actor) {
     sound.miss();
     this.fx.word(this.above(v), wordFor('miss'), '#7A86B8', { size: 0.58 });
     const side = v.id % 2 ? 1 : -1;
-    void this.clock.run(0.32, (k) => { const b = Math.sin(k * Math.PI); v.body.position.set(b * 0.24 * side, 0.09 + b * 0.1, 0); v.body.rotation.z = -b * 0.35 * side; });
+    void this.clock.run(0.32, (k) => { const b = Math.sin(k * Math.PI); v.body.position.set(b * 0.24 * side, FOOT + b * 0.1, 0); v.body.rotation.z = -b * 0.35 * side; });
   }
   private hurt(v: Actor, n: number, hp: number, type: keyof typeof TYPE_COLOR, max: number) {
     this.showHp(v, hp, max);
     this.fx.word(this.above(v, 0.45), `-${n}`, '#FF5B5B', { burst: false, size: 0.5 + Math.min(4, n) * 0.09, life: 1.05, rise: 0.8 });
     this.fx.sparks.burst(this.mid(v), [TYPE_COLOR[type], '#FF5B5B'], 6 + n * 5, { speed: 2.4 });
-    this.shake = Math.max(this.shake, 0.4 + n * 0.25);
+    this.rig.shake(0.4 + n * 0.25);
     v.tag.classList.remove('hit');
     void v.tag.offsetWidth;
     v.tag.classList.add('hit');
@@ -867,7 +887,7 @@ export class Stage {
     const v = this.actors.get(ev.v)!;
     const from = place(ev.from), to = place(ev.to);
     v.sq = ev.to;
-    this.closeUp(to, 0.76);
+    this.look(from, to);
     if (ev.kind === 'teleport' || ev.kind === 'home') {
       sound.poof();
       this.fx.sparks.burst(from.clone().setY(0.5), ['#FF7AE0', '#5CF0FF', '#ffffff'], 24, { speed: 1.6, up: 2.4, pull: 1, bright: 1.4 });
@@ -881,7 +901,7 @@ export class Stage {
     }
     const far = from.distanceTo(to);
     const swap = ev.kind === 'swap';
-    if (ev.kind === 'dash') { v.face = Math.atan2(to.x - from.x, to.z - from.z); sound.whoosh(); }
+    if (ev.kind === 'dash') { this.turn(v, from, to); sound.whoosh(); }
     const high = ev.kind === 'toss' ? 1.7 : swap ? 1.2 : ev.kind === 'dash' ? 0.05 : 0.25;
     const run = this.clock.run(0.14 + far * (ev.kind === 'dash' ? 0.05 : 0.085), (k) => {
       v.root.position.lerpVectors(from, to, k).y += Math.sin(k * Math.PI) * high;
@@ -892,10 +912,10 @@ export class Stage {
     if (swap) { sound.poof(); void run; await this.clock.wait(0.05); return; }
     await run;
     v.body.rotation.x = v.body.rotation.z = 0;
-    if (ev.kind === 'toss') { sound.slam(); this.shake = Math.max(this.shake, 1); this.fx.ring(to, BONE, 0.9, 0.35, 1); }
+    if (ev.kind === 'toss') { sound.slam(); this.rig.shake(1); this.fx.ring(to, BONE, 0.9, 0.35, 1); }
     if (ev.crash) {
       sound.hard();
-      this.shake = Math.max(this.shake, 1);
+      this.rig.shake(1);
       this.fx.word(this.above(v), 'Splat!', '#E9573F', { size: 0.66 });
       this.fx.sparks.burst(this.mid(v), [BONE, GOLD], 14, { speed: 2.4 });
     }
@@ -907,18 +927,18 @@ export class Stage {
     this.fx.ring(p, '#FFB21F', area / 2 + 0.6, 0.6, 2);
     this.board?.wave(p, '#FF6A1F', 2);
     this.fx.word(p.clone().setY(1.5), wordFor('boom'), '#E9573F', { size: 1.05, life: 1.2 });
-    this.shake = 2.4;
+    this.rig.shake(2.4);
   }
   private async fall(v: Actor, sq: Sq) {
     const { color } = v;
-    this.closeUp(v.root.position.clone(), 0.55);
+    this.look(v.root.position);
     if (!this.clock.rush && !calm()) { this.slow = 0.35; setTimeout(() => { this.slow = 1; }, 420); }
     sound.die();
     await this.clock.run(0.3, (k) => { v.root.position.y = Math.sin(k * Math.PI * 0.5) * 0.7; v.body.rotation.y += 0.25; v.body.scale.set(1 + k * 0.2, 1 + k * 0.2, 1 + k * 0.2); }, ease.out);
     this.fx.flash(this.mid(v), color, 0.9);
     this.fx.sparks.burst(this.mid(v), [color, color, BONE, INK], 60, { speed: 4, up: 4.2, size: 0.11, life: 1.1 });
     this.board?.wave(v.root.position, color, 1.6);
-    this.shake = 1.5;
+    this.rig.shake(1.5);
     v.gone = true;
     v.root.visible = false;
     v.root.position.y = 0;
@@ -930,8 +950,8 @@ export class Stage {
   private async leap(v: Actor) {
     const p = v.root.position.clone();
     const out = new T.Vector3(Math.abs(p.x) > 4.4 ? Math.sign(p.x) : 0, 0, Math.abs(p.z) > 5.4 ? Math.sign(p.z) : 0).normalize();
-    v.face = Math.atan2(out.x, out.z);
-    this.closeUp(p, 0.75);
+    this.turn(v, new T.Vector3(), out);
+    this.look(p);
     this.fx.word(this.above(v), 'So long!', '#3C6CF0', { life: 1.2 });
     sound.hop();
     await this.clock.run(1.1, (k) => {
@@ -942,7 +962,7 @@ export class Stage {
     v.gone = true; v.root.visible = false; v.body.rotation.x = 0;
   }
   private async arrive(ids: number[], after: State) {
-    this.closeUp(new T.Vector3(), 0.7);
+    this.look(...ids.map((id) => place(after.heroes[id]!.sq)));
     // The new heroes are in `after` but not in the scene yet. Bring them in from above.
     const only = { ...after, items: [...this.items.values()].map((l) => ({ ...l.item, holder: l.holder, sq: l.sq })), fields: [...this.fields.values()].map((f) => f.f) };
     this.sync({ ...only, heroes: after.heroes });
@@ -954,7 +974,7 @@ export class Stage {
       await this.clock.run(0.5, (k) => { a.root.position.y = 14 * (1 - k); }, ease.in);
       a.root.position.copy(p);
       sound.slam();
-      this.shake = 2.6;
+      this.rig.shake(2.6);
       this.fx.ring(p, '#FF8A1F', 2.4, 0.7, 2);
       this.board?.wave(p, '#FF8A1F', 2.4);
       this.fx.sparks.burst(p, ['#FF8A1F', BONE, INK], 50, { speed: 5, up: 3 });
@@ -963,12 +983,12 @@ export class Stage {
     await this.clock.wait(0.9);
   }
   private async win(seat: number, s: State) {
-    this.closeUp(null);
+    this.look();
     const colors = seat >= 0 ? [FACTIONS[s.seats[seat]!.faction]!.color, GOLD, BONE] : [BONE, '#5B8DEF'];
     sound.win();
     for (const h of s.heroes) if (h.state === 'in' && h.seat === seat) {
       const a = this.actors.get(h.id)!;
-      void (async () => { for (let i = 0; i < 6; i++) await this.clock.run(0.42, (k) => { a.body.position.y = 0.09 + Math.sin(k * Math.PI) * 0.7; a.body.rotation.y += 0.12; }); })();
+      void (async () => { for (let i = 0; i < 6; i++) await this.clock.run(0.42, (k) => { a.body.position.y = FOOT + Math.sin(k * Math.PI) * 0.5; a.body.rotation.y += 0.12; }); })();
     }
     for (let i = 0; i < 9; i++) {
       const p = new T.Vector3((Math.random() - 0.5) * 9, 2.4 + Math.random() * 2, (Math.random() - 0.5) * 10);

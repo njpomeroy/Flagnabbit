@@ -7,10 +7,25 @@ export function RuleBook() {
   return (
     <div class="book">
       <p class="lead">Get two flags onto your base: your own, and one you secretly picked. Or be the last team standing.</p>
+      <h3>Looking around</h3>
+      {matchMedia('(hover: none)').matches ? (
+        <ul>
+          <li><b>Drag</b> with one finger to move the board. What you touch stays under your finger.</li>
+          <li><b>Pinch</b> to zoom, <b>twist</b> two fingers to turn, and slide two fingers up or down to tilt.</li>
+          <li><b>Double tap</b> the floor to go close, and again to see the whole board.</li>
+          <li>Tap a hero in the bar at the top to find them. Tap the small map to go somewhere else.</li>
+        </ul>
+      ) : (
+        <ul>
+          <li><b>Drag</b> to move the board, <b>scroll</b> to zoom to the pointer, and drag with the right button to turn and tilt.</li>
+          <li><b>Double click</b> the floor to go close, and again to see the whole board.</li>
+          <li>Keys: 1, 2 and 3 pick a hero. The arrows move the board, [ and ] turn it, + and - zoom, and 0 shows all of it.</li>
+        </ul>
+      )}
       <h3>Your turn</h3>
       <p>Each of your three heroes gets one move and one strike, in either order. Finish with one hero before you start the next.</p>
       <ul>
-        <li><b>Move</b> up to 2 squares. No diagonals. Walls and heroes are in the way.</li>
+        <li><b>Move</b> up to 2 squares, to any blue one. No diagonals. Walls and heroes are in the way.</li>
         <li><b>Strike</b> with a card or your bare hands. Bare hands need a roll of 4 or more and hit someone next to you for 1 damage.</li>
         <li><b>Pick up, pass or take</b> something instead of striking. Dropping things is free.</li>
         <li>If you move and then strike, the move is over. If you strike first, you can still move after.</li>

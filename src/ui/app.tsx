@@ -1,32 +1,36 @@
 import { cards, icons } from 'virtual:deck';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'preact/hooks';
 import { botAction, botSetup } from '../engine/bot';
-import { sqName } from '../engine/board';
+import { BASES, sqName } from '../engine/board';
 import { decode, type GameFile } from '../engine/codec';
 import { FACTIONS } from '../engine/factions';
 import { apply, createGame } from '../engine/game';
-import { basicStrike, canAct, cardOf, footprint, heroAt, living, neighbors, reachable, rollNeeded, setBook, sources, targets } from '../engine/rules';
+import { basicStrike, canAct, cardOf, footprint, goalsHome, heroAt, living, neighbors, reachable, rollNeeded, setBook, sources, targets } from '../engine/rules';
 import type { Action, GameConfig, Sq, State } from '../engine/types';
 import { Session, cleanCode, fetchByCode, forget, savedGames, type Saved } from '../net/session';
 import { canGoLive } from '../net/wire';
 import { isMuted, setMuted, sound, wakeSound } from '../view/sound';
 import { Stage, type CardShow, type Hooks } from '../view/stage';
 import type { Tint } from '../view/props';
+import { DiceReadout, useRoll } from './dice';
 import { Director } from './director';
-import { NONE, Panel, Roster, type Mode } from './hud';
+import { Guide, toured } from './guide';
+import { NONE, Panel, Roster, useSmall, type Mode } from './hud';
+import { LookPicker } from './lookpicker';
 import { NewGame, rollSeed } from './newgame';
 import { Button, CardFace, Dialog, Icon, Shape, Tool, teamStyle } from './parts';
 import { CardList, Credits, RuleBook } from './rules';
 import { SetupScreen } from './setup';
 import { hasLink, readLink } from './share';
 import { LivePanel, ShareBox } from './sharebox';
+import { ViewTools } from './viewtools';
 
 setBook(cards);
 
 type Screen = 'title' | 'new' | 'game';
-type Box = null | 'share' | 'rules' | 'cards' | 'credits' | 'menu' | 'log' | 'join' | 'paste';
+type Box = null | 'share' | 'rules' | 'cards' | 'credits' | 'menu' | 'log' | 'join' | 'paste' | 'looks';
 
-const MOVE: Tint = [0.1, 0.5, 1.25, 1];
+const MOVE: Tint = [0.12, 0.52, 1, 1];
 const HIT: Tint = [1, 0.24, 0.32, 1];
 const BLAST: Tint = [1, 0.6, 0.12, 1];
 const HELP: Tint = [0.32, 0.9, 0.5, 1];
@@ -36,7 +40,7 @@ export function App() {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const tags = useRef<HTMLDivElement>(null);
-  const hub = useRef<Hooks>({ tap() {}, hover() {}, show() {}, told() {} });
+  const hub = useRef<Hooks>({ tap: () => false, hover() {}, show() {}, told() {}, roll() {} });
   const stage = useRef<Stage | null>(null);
   const director = useRef<Director | null>(null);
   const [screen, setScreen] = useState<Screen>('title');
@@ -59,7 +63,7 @@ export function App() {
     let st: Stage;
     try {
       st = new Stage(canvas.current!, tags.current!, icons, {
-        tap: (a, b) => hub.current.tap(a, b), hover: (a, b) => hub.current.hover(a, b), show: (c) => hub.current.show(c), told: (e) => hub.current.told(e),
+        tap: (a, b) => hub.current.tap(a, b), hover: (a, b) => hub.current.hover(a, b), show: (c) => hub.current.show(c), told: (e) => hub.current.told(e), roll: (x) => hub.current.roll(x),
       });
     } catch { setBroken('This browser can’t show 3D graphics. Turn on hardware acceleration, or try another browser.'); return; }
     stage.current = st;
@@ -177,7 +181,7 @@ export function App() {
   }, [0]), true);
 
   return (
-    <div class={`app ${screen} ${screen === 'game' && !director.current?.state ? 'empty' : ''}`}>
+    <div class={`app ${screen} ${screen === 'game' && !director.current?.state ? 'empty' : ''} ${director.current?.busy ? 'busy' : ''}`}>
       <div class="stage" aria-hidden="true"><canvas ref={canvas} /><div class="tags" ref={tags} /></div>
       {broken && <div class="page"><h1>Flagnabbit</h1><p class="problem">{broken}</p></div>}
       {!broken && screen === 'title' && (
@@ -193,6 +197,7 @@ export function App() {
       {box === 'rules' && <Dialog title="How to play" wide onClose={() => setBox(null)}><RuleBook /></Dialog>}
       {box === 'cards' && <Dialog title={`All ${cards.length} cards`} wide onClose={() => setBox(null)}><CardList /></Dialog>}
       {box === 'credits' && <Dialog title="Credits" onClose={() => setBox(null)}><Credits /></Dialog>}
+      {box === 'looks' && stage.current && <LookPicker stage={stage.current} onClose={() => setBox(null)} />}
       {box === 'join' && <Join onClose={() => setBox(null)} onFound={(f) => take(f, -1, true)} />}
       {box === 'paste' && <Paste onClose={() => setBox(null)} onText={openText} />}
       <div class="toasts" role="status" aria-live="polite">{notes.map((n) => <p key={n.id}>{n.text}</p>)}</div>
@@ -234,7 +239,7 @@ function Title({ onQuick, onNew, setBox, onOpen }: { onQuick: () => void; onNew:
             ))}</ul>
           </div>
         )}
-        <nav>{canGoLive() && <button type="button" onClick={() => setBox('rules')}>How to play</button>}<button type="button" onClick={() => setBox('cards')}>See the cards</button><button type="button" onClick={() => setBox('credits')}>Credits</button></nav>
+        <nav>{canGoLive() && <button type="button" onClick={() => setBox('rules')}>How to play</button>}<button type="button" onClick={() => setBox('looks')}>Change the look</button><button type="button" onClick={() => setBox('cards')}>See the cards</button><button type="button" onClick={() => setBox('credits')}>Credits</button></nav>
       </div>
     </main>
   );
@@ -313,6 +318,11 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   const acted = useRef(false);
   const panel = useRef<HTMLDivElement>(null);
   const top = useRef<HTMLDivElement>(null);
+  const small = useSmall();
+  const [roll, setRoll] = useRoll();
+  hub.roll = setRoll;
+  const [tour, setTour] = useState(!toured() && (ss.state?.round ?? 0) < 2);
+  const [follow, setFollow] = useState(stage.rig.follow);
 
   const s = d.state;
   const { mine } = ss;
@@ -335,7 +345,12 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   // A new turn starts with the first hero who can do something.
   useEffect(() => {
     setMode(NONE); setAimed(-1);
-    if (myTurn && s) { const team = living(s, s.turn).filter((x) => canAct(s, x)); setSel((team.find((x) => x.id === s.active) ?? team.find((x) => x.id === sel) ?? team[0])?.id ?? -1); } else if (!human) setSel(-1);
+    if (myTurn && s) {
+      const team = living(s, s.turn).filter((x) => canAct(s, x));
+      const first = (team.find((x) => x.id === s.active) ?? team.find((x) => x.id === sel) ?? team[0])?.id ?? -1;
+      setSel(first);
+      if (stage.rig.small) stage.goToHero(first);
+    } else if (!human) setSel(-1);
   }, [myTurn, turnSeat]);
   // Offer to send the turn as soon as it is somebody else's.
   useEffect(() => {
@@ -345,6 +360,23 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
     acted.current = false;
     if (!online.has(nextSeat)) setBox('share');
   }, [idle, nextSeat, ss.file]);
+
+  /** Selects a hero and makes sure the player can see it. */
+  const pick = (h: number, go = false) => { sound.click(); setMode(NONE); setAimed(-1); setSel(h); if (go || stage.rig.small) stage.goToHero(h, go); };
+
+  // Labels on the board for what this player has to do.
+  useEffect(() => {
+    const me = s && seat >= 0 && !needPass && s.winner === -1 ? s.seats[seat]! : null;
+    const base = me ? BASES[me.faction] : undefined;
+    if (!s || !me || me.out || base === undefined) { stage.showGoals([]); return; }
+    const done = goalsHome(s, seat);
+    const list = [{ item: -1, sq: base, text: 'Home', color: FACTIONS[me.faction]!.color }];
+    for (const [team, ok, text] of [[me.goal, done.goal, 'Steal this'], [me.faction, done.own, 'Get this back']] as const) {
+      const f = s.items.find((i) => i.kind === 'flag' && i.team === team);
+      if (f && !ok && !(f.holder >= 0 && s.heroes[f.holder]!.seat === seat)) list.push({ item: f.uid, sq: f.sq, text, color: FACTIONS[team]!.color });
+    }
+    stage.showGoals(list);
+  }, [s, seat, needPass]);
 
   const act = (a: Action) => {
     setMode(NONE); setAimed(-1);
@@ -358,6 +390,7 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   const src = s && hero && live && mode.k === 'card' ? sources(s, hero).find((x) => x.uid === mode.uid) ?? null : null;
   const goals = useMemo(() => (s && hero && src ? targets(s, hero, src) : []), [s, hero, src]);
   const fists = useMemo(() => (s && hero && live && mode.k === 'none' ? targets(s, hero, basicStrike(s, hero)) : []), [s, hero, live, mode]);
+  useEffect(() => { if (hero && src && stage.rig.small) stage.goToAll([hero.sq, ...goals]); }, [src?.uid, hero?.id]);
   // Touch screens cannot hover, so the first tap aims and the second one fires.
   const only = src && goals.length === 1 && src.strike.aim === 'around-me' ? goals[0]! : -1;
   const focus = aimed >= 0 ? aimed : only >= 0 ? only : hover;
@@ -385,46 +418,51 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
         aim = fists;
       }
     }
-    stage.mark({ squares, aim, prefer: squares.keys(), selected: d.busy ? s?.active ?? -1 : sel, notes: note });
+    stage.mark({ aiming: !!src, squares, aim, prefer: squares.keys(), selected: d.busy ? s?.active ?? -1 : sel, notes: note });
   }, [s, hero, live, src, goals, focus, reach, fists, mode, sel, d.busy]);
 
   const fire = (q: Sq) => { if (hero && src) act({ a: 'strike', h: hero.id, c: src.uid, t: q }); };
   hub.hover = (q) => { if (q !== hover) setHover(q); };
   hub.tap = (q, h) => {
-    if (d.busy) return;
-    if (!live || !hero || !s) { if (h >= 0) { sound.click(); setSel(h); } return; }
+    if (d.busy) return false;
+    if (!live || !hero || !s) { if (h >= 0) pick(h); return h >= 0; }
     if (src) {
       if (goals.includes(q)) {
         if (noHover() && aimed !== q && (src.strike.area > 1 || src.strike.wall || src.strike.fog)) setAimed(q);
         else fire(q);
-      } else if (h >= 0 && s.heroes[h]!.seat === s.turn) { setMode(NONE); setSel(h); } else { setMode(NONE); setAimed(-1); }
-      return;
+      } else if (h >= 0 && s.heroes[h]!.seat === s.turn) pick(h); else { setMode(NONE); setAimed(-1); }
+      return true;
     }
     if (mode.k === 'give') {
       const v = heroAt(s, q);
       if (v && neighbors(s, hero).includes(v)) act({ a: 'give', h: hero.id, i: mode.item, to: v.id }); else setMode(NONE);
-      return;
+      return true;
     }
-    if (fists.includes(q)) { act({ a: 'strike', h: hero.id, c: -1, t: q }); return; }
+    if (fists.includes(q)) { act({ a: 'strike', h: hero.id, c: -1, t: q }); return true; }
     const path = reach.get(q);
-    if (path) { act({ a: 'move', h: hero.id, path }); return; }
-    if (h >= 0) { sound.click(); setSel(h); }
+    if (path) { act({ a: 'move', h: hero.id, path }); return true; }
+    if (h >= 0) pick(h);
+    return h >= 0;
   };
 
   useEffect(() => {
+    const { rig } = stage;
     const key = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLElement && e.target.closest('input, textarea, select, dialog')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       const team = s && seat >= 0 ? s.heroes.filter((h) => h.seat === seat) : [];
       const n = Number(e.key);
-      if (n >= 1 && n <= 3 && team[n - 1]?.state === 'in') setSel(team[n - 1]!.id);
+      if (n >= 1 && n <= 3 && team[n - 1]?.state === 'in') pick(team[n - 1]!.id);
       else if (e.key === 'Escape') { setMode(NONE); setAimed(-1); }
-      else if (e.key === 'ArrowLeft') stage.turnBy(-0.25);
-      else if (e.key === 'ArrowRight') stage.turnBy(0.25);
-      else if (e.key === 'ArrowUp') stage.tiltBy(0.12);
-      else if (e.key === 'ArrowDown') stage.tiltBy(-0.12);
-      else if (e.key === '+' || e.key === '=') stage.zoomBy(0.88);
-      else if (e.key === '-') stage.zoomBy(1.14);
+      else if (e.key === 'ArrowLeft') rig.slideBy(-0.3, 0);
+      else if (e.key === 'ArrowRight') rig.slideBy(0.3, 0);
+      else if (e.key === 'ArrowUp') rig.slideBy(0, -0.3);
+      else if (e.key === 'ArrowDown') rig.slideBy(0, 0.3);
+      else if (e.key === '[') rig.turnBy(-Math.PI / 8);
+      else if (e.key === ']') rig.turnBy(Math.PI / 8);
+      else if (e.key === '+' || e.key === '=') rig.zoomBy(0.86);
+      else if (e.key === '-') rig.zoomBy(1.16);
+      else if (e.key === '0') rig.showAll(true);
       else if (e.key === 'u') ss.undo();
       else return;
       e.preventDefault();
@@ -436,16 +474,21 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   // Keep the board in the part of the screen the panels leave open.
   useEffect(() => {
     const fit = () => {
-      const bottom = panel.current?.offsetHeight ?? 0;
-      stage.setInsets({ top: (top.current?.offsetHeight ?? 0) + 4, bottom });
+      // Upright, the panel is at the bottom. On a phone on its side, it stands on the right.
+      const side = small && innerWidth > innerHeight;
+      const bottom = side ? 0 : panel.current?.offsetHeight ?? 0;
+      const right = side ? panel.current?.offsetWidth ?? 0 : small ? 0 : 56;
+      const bar = (small ? top.current : top.current?.firstElementChild) as HTMLElement | null;
+      // Rolls show up right above the panel. Leave them some room.
+      stage.setInsets({ top: (bar?.offsetHeight ?? 0) + (small ? 12 : 22), right, bottom: bottom + (d.busy ? (small ? 96 : 80) : 0) });
       document.documentElement.style.setProperty('--panel', `${bottom}px`);
     };
     const ro = new ResizeObserver(fit);
     if (top.current) ro.observe(top.current);
     if (panel.current) ro.observe(panel.current);
     fit();
-    return () => { ro.disconnect(); stage.setInsets({ top: 0, bottom: 0 }); };
-  }, [!!s, needPass, unset]);
+    return () => { ro.disconnect(); stage.setInsets({ top: 0, bottom: 0, right: 0 }); };
+  }, [!!s, needPass, unset, small, d.busy]);
 
   if (needPass) {
     const x = ss.file.cfg.seats[actor]!;
@@ -461,13 +504,16 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   return (
     <>
       <div class="hud-top" ref={top}>
-        {s && <Roster s={s} sel={sel} online={online} mine={mine} onPick={(h) => { if (!d.busy) { setMode(NONE); setSel(h); } }} />}
-        <div class="tools">
-          {ss.live !== 'off' && <button type="button" class={`live-dot ${ss.live}`} onClick={() => setBox('menu')}>{ss.live === 'on' ? 'Live' : 'Waiting'}</button>}
-          {d.busy && <Tool n="fast-forward-button" label="Skip ahead" onClick={() => d.skip()} />}
-          <Tool n="scroll-unfurled" label="What happened" onClick={() => setBox(box === 'log' ? null : 'log')} on={box === 'log'} />
-          <Tool n="rule-book" label="How to play" onClick={() => setBox('rules')} />
-          <Tool n="hamburger-menu" label="Menu" onClick={() => setBox('menu')} />
+        {s && <Roster s={s} sel={sel} online={online} mine={mine} onPick={(h) => { if (d.busy) stage.goToHero(h, true); else pick(h, true); }} />}
+        <div class="bar">
+          <div class="tools">
+            {ss.live !== 'off' && <button type="button" class={`live-dot ${ss.live}`} onClick={() => setBox('menu')}>{ss.live === 'on' ? 'Live' : 'Waiting'}</button>}
+            {d.busy && <Tool n="fast-forward-button" label="Skip ahead" onClick={() => d.skip()} />}
+            <Tool n="scroll-unfurled" label="What happened" onClick={() => setBox(box === 'log' ? null : 'log')} on={box === 'log'} />
+            {!small && <Tool n="rule-book" label="How to play" onClick={() => setBox('rules')} />}
+            <Tool n="hamburger-menu" label="Menu" onClick={() => setBox('menu')} />
+          </div>
+          {s && <ViewTools stage={stage} s={s} sel={sel} seat={seat} map={!(small && src)} />}
         </div>
       </div>
       {!s && (
@@ -477,9 +523,14 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
           <LivePanel s={ss} toast={toast} />
         </section>
       )}
-      {show && s && <div class={`cardshow ${show.how}`} key={show.card + show.hero + show.how} style={teamStyle(s.seats[(s.heroes[show.hero] ?? s.heroes[0]!).seat]?.faction ?? 4)}>
-        <span class="by">{s.heroes[show.hero]?.name ?? ''} {{ used: 'uses', revealed: 'turns over', gained: 'learns' }[show.how]}</span><CardFace card={cardOf(show.card)} />
-      </div>}
+      {s && (show || roll) && (
+        <div class="above">
+          {show && <div class={`cardshow ${show.how}`} key={show.card + show.hero + show.how} style={teamStyle(s.seats[(s.heroes[show.hero] ?? s.heroes[0]!).seat]?.faction ?? 4)}>
+            <span class="by">{s.heroes[show.hero]?.name ?? ''} {{ used: 'uses', revealed: 'turns over', gained: 'learns' }[show.how]}</span><CardFace card={cardOf(show.card)} />
+          </div>}
+          {roll && <DiceReadout roll={roll} s={s} />}
+        </div>
+      )}
       {d.held && s && (
         <section class="recap"><h2>While you were away</h2><p>{d.pending} {d.pending === 1 ? 'thing' : 'things'} happened since you last looked.</p>
           {ss.file.notes.filter((n) => n.at >= ss.seen && !mine.includes(n.seat)).map((n, i) => <blockquote key={i}>{n.text}</blockquote>)}
@@ -488,8 +539,10 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
       {box === 'log' && <aside class="log" aria-label="What happened"><ol ref={(el) => { if (el) el.scrollTop = el.scrollHeight; }}>{d.log.slice(-160).map((l, i) => <li key={i} class={l.kind} style={l.seat >= 0 && s?.seats[l.seat] ? teamStyle(s.seats[l.seat]!.faction) : undefined}>{l.text}</li>)}</ol></aside>}
       {s && !d.held && (
         <div class="hud-bottom" ref={panel}>
+          {tour && !over && seat >= 0 && <Guide s={s} seat={seat} sel={sel} stage={stage} myTurn={myTurn} onDone={() => setTour(false)} />}
           {over && closing ? <Ending s={s} onClose={() => setClosing(false)} onRematch={onRematch} onShare={ss.file.cfg.seats.some((x, i) => !x.bot && !mine.includes(i)) ? () => setBox('share') : null} onLeave={onLeave} /> : (
-            <Panel s={s} hero={d.busy ? null : hero} seat={seat} myTurn={myTurn} mode={mode} setMode={(m) => { setMode(m); setAimed(-1); }} act={act} undo={() => ss.undo()} canUndo={myTurn && ss.canUndo} pick={setSel}
+            <Panel s={s} hero={d.busy ? null : hero} seat={seat} myTurn={myTurn} mode={mode} setMode={(m) => { setMode(m); setAimed(-1); }} act={act} undo={() => ss.undo()} canUndo={myTurn && ss.canUndo} pick={(h) => pick(h)} small={small}
+              show={(at) => { if (at.hero !== undefined) stage.goToHero(at.hero, true); else stage.goToSquare(at.sq); }}
               waiting={over ? 'The game is over' : d.busy ? (s.seats[s.turn]!.name === 'You' ? 'Your turn' : `${s.seats[s.turn]!.name}, playing now`) : myTurn ? 'Pick a hero' : waitName ? `Waiting for ${waitName}` : ''}
               confirm={src && (only >= 0 || aimed >= 0) ? 'Do it' : null} onConfirm={() => fire(only >= 0 ? only : aimed)} onSend={shareNow ? () => setBox('share') : null} />
           )}
@@ -504,13 +557,17 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
           <div class="ways">
             <Button icon={mute ? 'speaker-off' : 'speaker'} pressed={!mute} onClick={() => { setMuted(!mute); setMute(!mute); }}>{mute ? 'Sound is off' : 'Sound is on'}</Button>
             <Button icon="fast-forward-button" pressed={fast} onClick={() => { stage.clock.speed = fast ? 1 : 2; setFast(!fast); }}>{fast ? 'Fast animation' : 'Normal animation'}</Button>
+            <Button icon="video-camera" pressed={follow} onClick={() => { stage.rig.follow = !follow; setFollow(!follow); }}>{follow ? 'Camera follows the action' : 'Camera stays put'}</Button>
+            <Button icon="jester-hat" onClick={() => setBox('looks')}>Change the look</Button>
+            <Button icon="rule-book" onClick={() => setBox('rules')}>How to play</Button>
+            {s && seat >= 0 && !over && <Button icon="hand" onClick={() => { setTour(false); setTimeout(() => setTour(true)); setBox(null); }}>Show me how</Button>}
             <Button icon="card-pick" onClick={() => setBox('cards')}>See all cards</Button>
             <Button icon="envelope" onClick={() => setBox('share')}>Send the game</Button>
           </div>
           <h3>Play it live</h3><LivePanel s={ss} toast={toast} />
           {s && s.winner === -1 && <>
             <h3>Somebody missing?</h3><p>Let the computer play for them. They can take over again later.</p>
-            <div class="ways">{s.seats.slice(0, ss.file.cfg.seats.length).map((x, i) => (ss.file.cfg.seats[i]!.bot ? null : <Button small key={i} disabled={!idle} onClick={() => { act({ a: 'bot', s: i, on: !x.bot }); setBox(null); }}>{x.bot ? `Give ${x.name} back` : `Computer plays ${x.name}`}</Button>))}</div>
+            <div class="ways">{s.seats.slice(0, ss.file.cfg.seats.length).map((x, i) => (ss.file.cfg.seats[i]!.bot ? null : <Button small key={i} disabled={!idle} onClick={() => { act({ a: 'bot', s: i, on: !x.bot }); setBox(null); }}>{x.name === 'You' ? (x.bot ? 'Let me play again' : 'Play for me') : x.bot ? `Give ${x.name} back` : `Play for ${x.name}`}</Button>))}</div>
           </>}
           <h3>Leave</h3><p>The game is saved on this device{hasLink() ? '' : ' while your browser keeps it'}.</p><Button look="quiet" icon="house" onClick={onLeave}>Back to the title</Button>
         </Dialog>

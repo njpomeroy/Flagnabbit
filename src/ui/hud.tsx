@@ -1,22 +1,33 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { Card } from '../deck/schema';
 import { FACTIONS } from '../engine/factions';
 import {
   affordable, canCarry, canLeap, canPick, cardOf, factionOf, goalsHome, heldBy, living, neighbors, sources, stepsLeft, targets, canAct, type Source,
 } from '../engine/rules';
-import { sqName, BASES } from '../engine/board';
+import { BASES } from '../engine/board';
 import type { Action, Hero, Item, State } from '../engine/types';
-import { CardBack, CardFace, Icon, Shape, damageText, teamStyle, Button } from './parts';
+import { sound } from '../view/sound';
+import { CardBack, CardFace, Facts, Icon, Shape, cardLook, damageText, teamStyle, Button } from './parts';
 
 export type Mode = { k: 'none' } | { k: 'card'; uid: number } | { k: 'give'; item: number };
 export const NONE: Mode = { k: 'none' };
+/** Something on the board that the camera can go to. */
+export type Spot = { sq: number; hero?: number };
+
+const SMALL = '(max-width: 760px), (max-height: 480px)';
+/** True on phones. The style sheet uses the same rule. */
+export function useSmall() {
+  const [small, set] = useState(() => matchMedia(SMALL).matches);
+  useEffect(() => { const q = matchMedia(SMALL); const on = () => set(q.matches); q.addEventListener('change', on); return () => q.removeEventListener('change', on); }, []);
+  return small;
+}
 
 export function Roster({ s, sel, online, mine, onPick }: { s: State; sel: number; online: Set<number>; mine: number[]; onPick: (h: number) => void }) {
   return (
-    <ol class="roster" aria-label="Teams">
+    <ol class={`roster of${s.seats.length}`} aria-label="Teams">
       {s.seats.map((x, i) => (
         <li key={i} class={`${s.turn === i && s.winner === -1 ? 'now' : ''} ${x.out ? 'out' : ''}`} style={teamStyle(x.faction)} aria-current={s.turn === i ? 'step' : undefined}>
-          <span class="who">{x.name}{x.bot && x.faction !== 4 && <Icon n="robot-golem" title="Computer" />}{online.has(i) && <em title="Online now">live</em>}{mine.includes(i) && x.name !== 'You' && <em>you</em>}</span>
+          <span class="who"><span title={x.name}>{x.name}</span>{x.bot && x.faction !== 4 && <Icon n="robot-golem" title="Computer" />}{online.has(i) && <em title="Online now">live</em>}{mine.includes(i) && x.name !== 'You' && <em>you</em>}</span>
           <span class="squad">
             {s.heroes.filter((h) => h.seat === i).map((h) => (
               <button type="button" key={h.id} class={`${sel === h.id ? 'sel' : ''} ${h.state}`} aria-label={`${h.name}, ${h.state === 'in' ? `${h.hp} hit points` : 'out'}`} title={h.name} onClick={() => onPick(h.id)}>
@@ -30,22 +41,27 @@ export function Roster({ s, sel, online, mine, onPick }: { s: State; sel: number
   );
 }
 
-function Goal({ s, seat }: { s: State; seat: number }) {
+/** What to bring home. Pressing a part shows it on the board. */
+function Goal({ s, seat, show }: { s: State; seat: number; show: (at: Spot) => void }) {
   const me = s.seats[seat]!;
-  if (BASES[me.faction] === undefined) return null;
+  const base = BASES[me.faction];
+  if (base === undefined) return null;
   const home = goalsHome(s, seat);
-  const where = (team: number) => {
+  const chip = (team: number, ok: boolean) => {
     const f = s.items.find((i) => i.kind === 'flag' && i.team === team);
-    if (!f) return '';
-    if (f.holder >= 0) { const h = s.heroes[f.holder]!; return h.seat === seat ? `with ${h.name}` : `${h.name} has it`; }
-    return `on ${sqName(f.sq)}`;
+    if (!f) return null;
+    const h = f.holder >= 0 ? s.heroes[f.holder]! : null;
+    const where = ok ? 'home' : h ? (h.seat === seat ? `with ${h.name}` : `${h.name} has it`) : f.sq === BASES[team] ? 'at their base' : 'lying around';
+    return (
+      <button type="button" key={team} style={teamStyle(team)} class={ok ? 'ok' : ''} title={`${FACTIONS[team]!.name} flag, ${where}. Show it on the board`} onClick={() => { sound.click(); show(h ? { sq: h.sq, hero: h.id } : { sq: f.sq }); }}>
+        <span class="flag" /><span><i>{FACTIONS[team]!.name} flag: </i>{where}</span>
+      </button>
+    );
   };
   return (
     <div class="goal">
-      <span>Get home to {sqName(BASES[me.faction]!)}:</span>
-      {[[me.faction, home.own], [me.goal, home.goal]].map(([t, ok]) => (
-        <b key={String(t)} style={teamStyle(t as number)} class={ok ? 'ok' : ''}><span class="flag" />{ok ? 'home' : where(t as number)}</b>
-      ))}
+      <button type="button" style={teamStyle(me.faction)} title="Show your base on the board" onClick={() => { sound.click(); show({ sq: base }); }}>Bring home</button>
+      {chip(me.goal, home.goal)}{chip(me.faction, home.own)}
     </div>
   );
 }
@@ -63,6 +79,7 @@ function whyNot(s: State, h: Hero, src: Source): string {
 export interface PanelProps {
   s: State; hero: Hero | null; seat: number; myTurn: boolean; mode: Mode; waiting: string; canUndo: boolean; confirm: string | null;
   setMode: (m: Mode) => void; act: (a: Action) => void; undo: () => void; onSend: (() => void) | null; onConfirm: () => void; pick: (h: number) => void;
+  small: boolean; show: (at: Spot) => void;
 }
 export function Panel(p: PanelProps) {
   const { s, hero: h, mode, myTurn } = p;
@@ -77,6 +94,9 @@ export function Panel(p: PanelProps) {
   const label = (i: Item) => (i.kind === 'flag' ? `${FACTIONS[i.team]!.name} flag` : cardOf(i.card).name);
   const other = h && s.active >= 0 && s.active !== h.id && live ? s.heroes[s.active]! : null;
   const chosen = mode.k === 'card' ? src.find((x) => x.uid === mode.uid) : null;
+  // On a phone, a card that cannot be used opens to be read.
+  const [peek, setPeek] = useState<number | null>(null);
+  useEffect(() => setPeek(null), [h?.id, mode, s]);
   const mates = h && mode.k === 'give' ? neighbors(s, h).filter((v) => canCarry(s, v)) : [];
   return (
     <section class="panel" style={h ? teamStyle(s.seats[h.seat]!.faction) : undefined} aria-label="Hero">
@@ -92,7 +112,7 @@ export function Panel(p: PanelProps) {
             {h.state !== 'in' && <em>Out</em>}{own && myTurn && h.done && h.state === 'in' && <em class="dim">Finished</em>}
           </div>
         ) : <div class="hero"><h2 class="wait">{p.waiting}</h2></div>}
-        {p.seat >= 0 && <Goal s={s} seat={p.seat} />}
+        {p.seat >= 0 && <Goal s={s} seat={p.seat} show={p.show} />}
         <div class="turn">
           {myTurn && p.canUndo && <Button small look="quiet" icon="anticlockwise-rotation" onClick={p.undo}>Undo</Button>}
           {p.onSend && <Button look="main" icon="envelope" onClick={p.onSend}>Send the turn</Button>}
@@ -100,7 +120,9 @@ export function Panel(p: PanelProps) {
         </div>
       </div>
 
-      {h && (chosen || mode.k === 'give') ? (
+      {h && p.small && (chosen || peek !== null) && mode.k !== 'give' ? (
+        <Reading p={p} h={h} src={src} uid={chosen ? chosen.uid : peek!} aiming={!!chosen} live={live} onClose={() => { setPeek(null); p.setMode(NONE); }} />
+      ) : h && (chosen || mode.k === 'give') ? (
         <div class="aim">
           <div>
             <b>{chosen ? chosen.card?.name ?? 'Bare hands' : 'Pass it on'}</b>
@@ -113,7 +135,19 @@ export function Panel(p: PanelProps) {
         </div>
       ) : h && h.state === 'in' && (
         <div class="play">
-          <div class="hand" role="list">
+          {p.small ? (
+            <div class="tiles" role="group" aria-label="Cards">
+              {src.slice(0, 1).map((x) => <Tile key="fist" look="strike" icon="punch" name="Bare hands" can={live && usable(s, h, x)} onClick={() => (live && usable(s, h, x) ? p.setMode({ k: 'card', uid: -1 }) : setPeek(-1))} />)}
+              {cards.map(({ o }) => {
+                const card = (own || o.revealed || s.cfg.openHands) && o.card ? cardOf(o.card) : null;
+                const use = src.find((x) => x.uid === o.uid);
+                const can = !!use && live && usable(s, h, use);
+                return <Tile key={o.uid} look={card ? cardLook(card) : 'secret'} icon={card?.icon ?? 'uncertainty'} name={card?.name ?? 'Face down'} can={can} spent={o.spent || o.uses === 0} onClick={() => (can ? p.setMode({ k: 'card', uid: o.uid }) : setPeek(o.uid))} />;
+              })}
+              {heldBy(s, h.id).filter((i) => i.kind === 'flag').map((i) => <Tile key={i.uid} look="flagtile" team={i.team} name={label(i)} can={false} onClick={() => setPeek(i.uid)} />)}
+              {live && canLeap(s, h) && <Tile look="leap" icon="falling" name="Jump off" can={false} onClick={() => setPeek(LEAP)} />}
+            </div>
+          ) : <div class="hand" role="list">
             {src.slice(0, 1).map((x) => {
               const can = live && usable(s, h, x);
               return (
@@ -149,7 +183,7 @@ export function Panel(p: PanelProps) {
                 {live && <Carry item={i} h={h} p={p} />}
               </div>
             ))}
-          </div>
+          </div>}
           {live && (
             <div class="more">
               {other && <span class="hint">Acting with {h.name} finishes {other.name}.</span>}
@@ -158,13 +192,53 @@ export function Panel(p: PanelProps) {
                 ? takes.map(([v, i]) => <Button small key={'t' + i.uid} onClick={() => p.act({ a: 'take', h: h.id, i: i.uid })}>{label(i)} from {v.name}</Button>)
                 : <Button small icon="hand" onClick={() => setTaking(h.id)}>Take from a teammate</Button>)}
               {!picks.length && s.items.some((i) => i.holder < 0 && i.sq === h.sq) && <span class="hint">{canCarry(s, h) ? 'Picking up takes a strike.' : `${h.name} can carry ${factionOf(s, h).carry} things. Drop one first.`}</span>}
-              {canLeap(s, h) && <Button small look="danger" icon="falling" onClick={() => p.act({ a: 'leap', h: h.id })}>Jump off the board</Button>}
+              {!p.small && canLeap(s, h) && <Button small look="danger" icon="falling" onClick={() => p.act({ a: 'leap', h: h.id })}>Jump off the board</Button>}
             </div>
           )}
         </div>
       )}
       {!h && <div class="more">{p.seat >= 0 && living(s, p.seat).map((x) => <Button small key={x.id} onClick={() => p.pick(x.id)}><Shape idx={x.idx} /> {x.name}</Button>)}</div>}
     </section>
+  );
+}
+/** Stands in for a card number: the way off the board. */
+const LEAP = -2;
+/** A card on a phone: only its picture and name. */
+function Tile({ look, icon, name, can, spent, team, onClick }: { look: string; icon?: string; name: string; can: boolean; spent?: boolean; team?: number; onClick: () => void }) {
+  return (
+    <button type="button" class={`tile ${look} ${can ? 'can' : ''} ${spent ? 'spent' : ''}`} style={team === undefined ? undefined : teamStyle(team)} aria-label={can ? `${name}, ready` : name} onClick={() => { sound.click(); onClick(); }}>
+      <span class="art">{icon ? <Icon n={icon} /> : <span class="flag" />}</span><span class="name">{name}</span>
+    </button>
+  );
+}
+/** A phone's close look at one card: what it does, and what to press next. */
+function Reading({ p, h, src, uid, aiming, live, onClose }: { p: PanelProps; h: Hero; src: Source[]; uid: number; aiming: boolean; live: boolean; onClose: () => void }) {
+  const { s } = p;
+  const use = src.find((x) => x.uid === uid);
+  const item = heldBy(s, h.id).find((i) => i.uid === uid) ?? null;
+  const o = h.powers.find((x) => x.uid === uid);
+  const id = o?.card ?? (item?.kind === 'gadget' ? item.card : undefined);
+  const seen = h.seat === p.seat || s.cfg.openHands || !o || o.revealed;
+  const card = seen && id ? cardOf(id) : null;
+  const flag = item?.kind === 'flag' ? item : null;
+  const name = uid === LEAP ? 'Jump off the board' : uid === -1 ? 'Bare hands' : flag ? `${FACTIONS[flag.team]!.name} flag` : card?.name ?? 'Face-down card';
+  const text = uid === LEAP ? `${h.name} does not come back. What they carry stays here.` : uid === -1 && use ? `${damageText(use.strike)} hard damage to someone next to you.` : flag ? `${h.name} is carrying it.` : card?.rules ?? 'It turns over the first time it matters.';
+  const why = aiming ? '' : flag ? '' : use ? (live && usable(s, h, use) ? '' : whyNot(s, h, use)) : card?.secret ? (o?.spent ? 'Already used' : 'Waiting to happen') : card ? 'Always on' : '';
+  return (
+    <div class="aim reading">
+      <div>
+        <b>{name}{why && <small>{why}</small>}</b>
+        <span>{text}</span>
+        {use && <span class="facts"><Facts st={use.strike} /></span>}
+      </div>
+      <div class="row">
+        {p.confirm && <Button look="main" icon="punch" onClick={p.onConfirm}>{p.confirm}</Button>}
+        {aiming && !p.confirm && <span class="hint">Tap a {use?.strike.aim === 'ally' ? 'green' : use?.strike.aim === 'open-square' ? 'blue' : 'red'} square.</span>}
+        {uid === LEAP && live && <Button small look="danger" icon="falling" onClick={() => p.act({ a: 'leap', h: h.id })}>Jump</Button>}
+        {item && live && <Carry item={item} h={h} p={p} />}
+        <Button small onClick={onClose}>{aiming ? 'Cancel' : 'Close'}</Button>
+      </div>
+    </div>
   );
 }
 function Carry({ item, h, p }: { item: Item; h: Hero; p: PanelProps }) {

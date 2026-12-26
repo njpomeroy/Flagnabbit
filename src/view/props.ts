@@ -4,7 +4,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { BASES, colOf, rowOf } from '../engine/board';
 import { FACTIONS } from '../engine/factions';
 import { COLS, ROWS, type Sq } from '../engine/types';
-import { BONE, GOLD, INK, Kit, gearShape, toon } from './kit';
+import { BONE, GOLD, INK, Kit, TALL, gearShape, toon } from './kit';
 
 /** Center of a square in the 3D world. Row A is at the back. */
 export const place = (s: Sq, y = 0) => new T.Vector3(colOf(s) - (COLS - 1) / 2, y, rowOf(s) - (ROWS - 1) / 2);
@@ -124,26 +124,38 @@ export class Board {
     this.clockwork();
   }
 
+  private letters = new T.CanvasTexture(Object.assign(document.createElement('canvas'), { width: (COLS + 0.9) * 128, height: (ROWS + 0.9) * 128 }));
+  private quarter = 0;
   /** A-L down the sides and 1-10 along the ends, like the original map. */
   private label() {
-    const c = document.createElement('canvas');
-    const px = 128;
-    c.width = (COLS + 0.9) * px; c.height = (ROWS + 0.9) * px;
-    const g = c.getContext('2d')!;
+    const t = this.letters;
+    t.colorSpace = T.SRGBColorSpace;
+    t.anisotropy = 8;
+    this.write();
+    const m = new T.Mesh(new T.PlaneGeometry(COLS + 0.9, ROWS + 0.9), new T.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.003;
+    this.group.add(m);
+  }
+  private write() {
+    const c = this.letters.image as HTMLCanvasElement, g = c.getContext('2d')!;
+    const px = 128, m = 0.235;
+    g.clearRect(0, 0, c.width, c.height);
     g.font = `600 ${px * 0.27}px "Barlow Semi Condensed", sans-serif`;
     g.fillStyle = GOLD;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    const m = 0.235;
-    for (let r = 0; r < ROWS; r++) for (const x of [m, COLS + 0.9 - m]) g.fillText('ABCDEFGHIJKL'[r]!, x * px, (r + 0.95) * px);
-    for (let k = 0; k < COLS; k++) for (const y of [m, ROWS + 0.9 - m]) g.fillText(String(k + 1), (k + 0.95) * px, y * px);
-    const t = new T.CanvasTexture(c);
-    t.colorSpace = T.SRGBColorSpace;
-    t.anisotropy = 8;
-    const m2 = new T.Mesh(new T.PlaneGeometry(COLS + 0.9, ROWS + 0.9), new T.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
-    m2.rotation.x = -Math.PI / 2;
-    m2.position.y = 0.003;
-    this.group.add(m2);
+    const put = (text: string, x: number, y: number) => { g.save(); g.translate(x * px, y * px); g.rotate((-this.quarter * Math.PI) / 2); g.fillText(text, 0, 0); g.restore(); };
+    for (let r = 0; r < ROWS; r++) for (const x of [m, COLS + 0.9 - m]) put('ABCDEFGHIJKL'[r]!, x, r + 0.95);
+    for (let k = 0; k < COLS; k++) for (const y of [m, ROWS + 0.9 - m]) put(String(k + 1), k + 0.95, y);
+    this.letters.needsUpdate = true;
+  }
+  /** Turns the letters so they read the right way up from where the camera is. */
+  face(az: number) {
+    const now = az / (Math.PI / 2);
+    if (Math.abs(now - this.quarter) < 0.62) return;
+    this.quarter = Math.round(now);
+    this.write();
   }
 
   /** The arena is a wind-up toy: gears under the slab and a key on the side. */
@@ -175,7 +187,7 @@ export class Board {
   paintSquares(tints: Map<Sq, Tint>) {
     this.data.fill(0);
     // The shader looks rows up from the back, the same order as the squares.
-    for (const [s, c] of tints) this.data.set(c.map((x) => Math.round(x * 255)), s * 4);
+    for (const [s, c] of tints) this.data.set(c.map((x) => Math.round(Math.min(1, x) * 255)), s * 4);
     this.map.needsUpdate = true;
   }
   wave(at: T.Vector3, color: string, strength = 1) {
@@ -340,34 +352,72 @@ export function makeCrate(): Prop {
   const face = new T.MeshBasicMaterial({ map: questionMark(), transparent: true, depthWrite: false });
   for (let i = 0; i < 4; i++) { const m = new T.Mesh(new T.PlaneGeometry(0.52, 0.52), face); m.rotation.y = i * Math.PI / 2; m.position.set(Math.sin(i * Math.PI / 2) * 0.315, 0, Math.cos(i * Math.PI / 2) * 0.315); box.add(m); }
   root.add(box);
-  return { root, tick(t) { const hop = Math.max(0, Math.sin(t * 3.1)) ** 3; box.position.y = 0.33 + hop * 0.16; box.rotation.y = 0.3 + Math.sin(t * 1.5) * 0.25; box.scale.set(1 + hop * 0.04, 1 - hop * 0.05, 1 + hop * 0.04); } };
+  return { root, tick(t) { const hop = Math.max(0, Math.sin(t * 3.1)) ** 3; box.position.y = 0.23 + hop * 0.14; box.rotation.y = 0.3 + Math.sin(t * 1.5) * 0.25; box.scale.set(1 + hop * 0.04, 1 - hop * 0.05, 1 + hop * 0.04).multiplyScalar(0.7); } };
 }
 
-/** Permanent walls: stacks of painted toy blocks. */
-export function makePillar(n: number): T.Group {
-  const colors = ['#E9573F', '#2FA6F6', '#FFC51F', '#2FB457', '#F07FB0', '#FFF6E3'];
-  const a = colors[(n * 7) % 6]!, b = colors[(n * 7 + 1 + (n % 4)) % 6]!;
-  const k = new Kit().box(0.92, 0.5, 0.92, a, { at: [0, 0.25, 0] }, 0.07);
-  k.box(0.8, 0.4, 0.8, b, { at: [0, 0.7, 0], turn: [0, ((n % 5) - 2) * 0.09, 0] }, 0.07);
-  if (n % 3 === 0) k.cone(0.4, 0.42, a, { at: [0, 1.11, 0], turn: [0, Math.PI / 4, 0] }, 4);
-  else if (n % 3 === 1) k.tube(0.27, 0.27, 0.24, a, { at: [0, 1.02, 0] });
-  else k.ball(0.27, a, { at: [0, 1.0, 0] });
-  for (const [x, z, r] of [[0, 0.465, 0], [0, -0.465, 0], [0.465, 0, Math.PI / 2], [-0.465, 0, Math.PI / 2]] as const) k.box(0.62, 0.24, 0.02, BONE, { at: [x, 0.25, z], turn: [0, r, 0] }, 0.02);
-  return k.fuse();
+/** Fine grain, so a block looks like one lump of something and not like painted plastic. */
+function grain(base: string, marks: [color: string, count: number, size: number][]): T.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  g.fillStyle = base;
+  g.fillRect(0, 0, 256, 256);
+  let seed = 7;
+  const next = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (const [color, count, size] of marks) {
+    g.fillStyle = color;
+    for (let i = 0; i < count; i++) { g.beginPath(); g.ellipse(next() * 256, next() * 256, size * (0.4 + next()), size * (0.3 + next() * 0.7), next() * 3, 0, 7); g.fill(); }
+  }
+  const t = new T.CanvasTexture(c);
+  t.colorSpace = T.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
 }
+let stone: T.Material | null = null, leaves: T.Material | null = null;
+/** Walls stand half as high as a hero. */
+const WALL = TALL / 2;
+/** One solid block. `open` says on which sides (left, right, back, front) it runs on into the next square. */
+function block(material: T.Material, open: [boolean, boolean, boolean, boolean]): T.Mesh {
+  const gap = 0.05, over = 0.1;
+  const [x0, x1, z0, z1] = [open[0] ? -0.5 - over : -0.5 + gap, open[1] ? 0.5 + over : 0.5 - gap, open[2] ? -0.5 - over : -0.5 + gap, open[3] ? 0.5 + over : 0.5 - gap];
+  const g = new RoundedBoxGeometry(x1 - x0, WALL + 0.1, z1 - z0, 2, 0.035);
+  g.translate((x0 + x1) / 2, WALL / 2 - 0.05, (z0 + z1) / 2);
+  const m = new T.Mesh(g, material);
+  m.castShadow = m.receiveShadow = true;
+  return m;
+}
+/** Permanent walls: plain gray stone, half as high as a hero. Walls side by side are one piece. */
+export function makeWall(s: Sq, all: ReadonlySet<Sq>): T.Object3D {
+  stone ??= new T.MeshStandardMaterial({ roughness: 0.92, map: grain('#9aa1b4', [['#8890a6', 260, 9], ['#a9b0c2', 200, 7], ['#7d859c', 380, 1.6], ['#bcc3d2', 380, 1.3]]) });
+  const c = colOf(s), r = rowOf(s);
+  return block(stone, [c > 0 && all.has(s - 1), c < COLS - 1 && all.has(s + 1), r > 0 && all.has(s - COLS), r < ROWS - 1 && all.has(s + COLS)]);
+}
+/** A wall that a card put up: a solid clipped hedge, the same size as the stone. */
 export function makeHedge(): Prop {
-  const k = new Kit().box(0.86, 0.7, 0.86, '#23883F', { at: [0, 0.36, 0] }, 0.18);
-  for (let i = 0; i < 14; i++) { const a = i * 2.4; k.ball(0.17 + (i % 3) * 0.03, i % 2 ? '#2FB457' : '#3FD068', { at: [Math.cos(a) * 0.36, 0.2 + (i / 14) * 0.62, Math.sin(a) * 0.36] }); }
-  for (let i = 0; i < 4; i++) k.ball(0.055, '#F07FB0', { at: [Math.cos(i * 1.7) * 0.48, 0.35 + i * 0.13, Math.sin(i * 1.7) * 0.48] });
-  const root = k.fuse();
-  return { root, tick(t) { root.rotation.z = Math.sin(t * 1.4 + root.position.x) * 0.012; } };
+  leaves ??= new T.MeshStandardMaterial({ roughness: 1, map: grain('#2f7d43', [['#256a37', 620, 7], ['#3f9a55', 620, 5], ['#1f5a2f', 500, 3], ['#58b56d', 260, 3]]) });
+  const root = new T.Group();
+  root.add(block(leaves, [false, false, false, false]));
+  return { root, tick() {} };
+}
+/** A column of light over the base the flags have to reach. */
+export function makeBeam(color: string): T.Object3D & { dim(on: boolean): void } {
+  const c = new T.Color(color);
+  const mat = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, side: T.DoubleSide, blending: T.AdditiveBlending, uniforms: { c: { value: c }, k: { value: 0.55 } },
+    vertexShader: 'varying float h; void main(){ h = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: 'varying float h; uniform vec3 c; uniform float k; void main(){ gl_FragColor = vec4(c * 1.3, pow(1.0 - h, 1.7) * k); }',
+  });
+  const m = new T.Mesh(new T.CylinderGeometry(0.4, 0.44, 1.25, 4, 1, true).rotateY(Math.PI / 4).translate(0, 0.625, 0), mat);
+  m.renderOrder = 3;
+  // Fainter while somebody stands in it, so you can still see who.
+  return Object.assign(m, { dim(on: boolean) { mat.uniforms.k!.value = on ? 0.2 : 0.55; } });
 }
 const fogMat = new T.MeshLambertMaterial({ color: '#ffffff', emissive: '#A9C2F5', emissiveIntensity: 0.5, transparent: true, opacity: 0.5, depthWrite: false });
 const fogBall = new T.SphereGeometry(1, 14, 10);
 export function makeFog(): Prop {
   const root = new T.Group();
   for (let i = 0; i < 5; i++) root.add(new T.Mesh(fogBall, fogMat));
-  return { root, tick(t) { root.children.forEach((m, i) => { const a = t * 0.3 + i * 1.3 + root.position.x; m.position.set(Math.cos(a) * 0.28, 0.3 + (i % 3) * 0.2, Math.sin(a) * 0.28); m.scale.setScalar(0.34 + Math.sin(t + i) * 0.05); }); } };
+  return { root, tick(t) { root.children.forEach((m, i) => { const a = t * 0.3 + i * 1.3 + root.position.x; m.position.set(Math.cos(a) * 0.28, 0.26 + (i % 3) * 0.15, Math.sin(a) * 0.28); m.scale.setScalar(0.34 + Math.sin(t + i) * 0.05); }); } };
 }
 export function makeTrap(color: string): Prop {
   const k = new Kit();
@@ -386,30 +436,3 @@ export function makeSkull(color: string): T.Group {
   g.scale.setScalar(0.85);
   return g;
 }
-
-// ----------------------------------------------------------------------- die
-
-const SPOTS: Record<number, [number, number][]> = {
-  1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, 1], [-1, 1], [1, -1]],
-  5: [[-1, -1], [1, 1], [-1, 1], [1, -1], [0, 0]], 6: [[-1, -1], [1, 1], [-1, 1], [1, -1], [-1, 0], [1, 0]],
-};
-/** Which way each number faces before the die is turned. */
-const FACES: Record<number, T.Vector3> = {
-  1: new T.Vector3(0, 1, 0), 6: new T.Vector3(0, -1, 0), 2: new T.Vector3(0, 0, 1), 5: new T.Vector3(0, 0, -1), 3: new T.Vector3(1, 0, 0), 4: new T.Vector3(-1, 0, 0),
-};
-export function makeDie(): T.Group {
-  const k = new Kit().box(0.56, 0.56, 0.56, BONE, {}, 0.1);
-  const up = new T.Vector3(0, 1, 0);
-  for (const [n, face] of Object.entries(FACES)) {
-    const q = new T.Quaternion().setFromUnitVectors(up, face);
-    const e = new T.Euler().setFromQuaternion(q);
-    for (const [x, y] of SPOTS[Number(n)]!) {
-      const p = new T.Vector3(x * 0.145, 0.278, y * 0.145).applyQuaternion(q);
-      k.tube(n === '1' ? 0.085 : 0.052, n === '1' ? 0.085 : 0.052, 0.015, n === '1' ? '#F2452E' : INK, { at: [p.x, p.y, p.z], turn: [e.x, e.y, e.z] }, 16);
-    }
-  }
-  return k.fuse();
-}
-/** The turn that brings a number to the top. */
-export const dieUp = (n: number, spin: number) =>
-  new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), spin).multiply(new T.Quaternion().setFromUnitVectors(FACES[n]!, new T.Vector3(0, 1, 0)));

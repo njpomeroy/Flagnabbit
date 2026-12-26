@@ -10,11 +10,24 @@ A 3D capture-the-flag brawl for 2 to 4 players. Play live, or one turn at a time
 | Play by email | **Play with friends**, set the others to "A friend elsewhere", take your turn, then **Email** the link. The link is the game. |
 | Play live | Turn on **live play** in the same game and give the others the six-letter code. Turns then arrive by themselves. |
 | Share one device | Set several teams to "On this device" and pass it around. |
-| Cover for someone | Menu, then **Computer plays …**. They can take over again later. |
+| Cover for someone | Menu, then **Play for …**. They can take over again later. |
+| Change how the heroes look | **Change the look**, on the title or in the menu. It only changes your own screen. |
 
 Live and email mix freely. If somebody drops out of a live game, send them the link and carry on.
 
-Keys: `1` `2` `3` pick a hero, `Tab` walks through the squares you can choose, arrows turn the board, `+` `-` zoom, `U` undo, `Esc` cancel.
+Moving the camera:
+
+| | Phone or tablet | Mouse |
+| --- | --- | --- |
+| Move the board | Drag with one finger | Drag |
+| Zoom | Pinch | Scroll |
+| Turn | Twist two fingers | Drag with the right button |
+| Tilt | Slide two fingers up or down | Drag with the right button |
+| Go close, or see everything | Double tap the floor | Double click the floor |
+
+The buttons on the screen do the same things. When you are close, a small map shows where you are; tap it to go somewhere else.
+
+Keys: `1` `2` `3` pick a hero, `Tab` walks through the squares you can choose, arrows move the board, `[` `]` turn it, `+` `-` zoom, `0` shows the whole board, `U` undo, `Esc` cancel.
 
 ## Write your own deck
 
@@ -82,6 +95,7 @@ Live play connects browsers directly. Public [Nostr](https://nostr.com) relays i
 | `src/engine` | Rules, computer player, and the turn-link format. No graphics, fully tested |
 | `src/net` | Saved games, merging copies of a game, live play |
 | `src/view` | The 3D board, heroes, effects and sound (Three.js), all made in code |
+| `src/view/looks` | The art styles for the heroes, one file each. Copy one to start another, and add it to `index.ts` |
 | `src/ui` | Everything around the board (Preact) |
 
 ```sh

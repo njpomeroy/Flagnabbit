@@ -1,5 +1,4 @@
 import { useMemo, useState } from 'preact/hooks';
-import { BASES, sqName } from '../engine/board';
 import { botSetup } from '../engine/bot';
 import { FACTIONS } from '../engine/factions';
 import { deal, setupProblem } from '../engine/game';
@@ -57,7 +56,7 @@ export function SetupScreen({ cfg, seat, onDone, onLeave }: { cfg: GameConfig; s
       <div class="two">
         <div>
           <h2>Whose flag will you steal?</h2>
-          <p class="hint">Keep it secret. You win when your own flag and this one are both on your base, {sqName(BASES[me.faction]!)}.</p>
+          <p class="hint">Keep it secret. You win when your own flag and this one are both on your base.</p>
           <div class="chips">
             {cfg.seats.filter((x) => x.faction !== me.faction).map((x) => (
               <button type="button" class="chip" key={x.faction} style={teamStyle(x.faction)} aria-pressed={goal === x.faction} onClick={() => setGoal(x.faction)}><span class="flag" />{FACTIONS[x.faction]!.name}</button>

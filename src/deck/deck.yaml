@@ -1,0 +1,776 @@
+# ============================================================================
+#  THE DECK
+#
+#  Every power and gadget in the game is in this one file. This deck is test
+#  data: change it, or delete it all and write your own.
+#
+#  After you edit:   npm run check-deck     (names the card and field of any mistake)
+#  Then:             npm run build          (makes the new dist/index.html)
+#
+#  Games in progress remember which deck they started with. If you change the
+#  deck, finish or restart the games that use the old one.
+#
+#  How many cards you need, for four players: at least 24 powers and 12 gadgets
+#  for the opening deal, plus a few spare gadgets for the board. Running short is
+#  safe: the deal starts through the deck a second time.
+#
+# ----------------------------------------------------------------------------
+#  BLANK TEMPLATE - copy this, delete the lines you do not need
+# ----------------------------------------------------------------------------
+#
+#  - name: My New Power
+#    kind: power
+#    icon: star-swirl
+#    secret: no
+#    rules: What the player reads on the card.
+#    strike:
+#      aim: line
+#      range: 4
+#      type: energy
+#      to-hit: 4+
+#      damage: 2
+#    passive:
+#      move: 1
+#    reaction:
+#      when: hurt
+#      do: strike-back
+#
+# ----------------------------------------------------------------------------
+#  EVERY FIELD YOU CAN USE
+# ----------------------------------------------------------------------------
+#
+#  name       Must be unique.
+#  kind       power   built in to the hero, never dropped
+#             gadget  can be dropped, given away, stolen or picked up
+#  icon       Any picture name from https://game-icons.net (example: fire-breath)
+#  secret     yes = face down until it is used. Leave out for no.
+#  rules      The text on the card. The game does what the fields below say, so
+#             keep this text in step with them.
+#  copies     How many are in the deck. Leave out for 1.
+#  uses       How many times it works per game. Leave out for no limit.
+#
+#  A card has one or more of these three parts:
+#
+#  strike:    something the hero does on its turn
+#    cost         strike (default) or move: what it uses up
+#    aim          touch         a hero next to you
+#                 line          the first hero in a straight line
+#                 throw         any square in range, arcs over everything
+#                 around-me     everyone near you, friends too, but not you
+#                 anyone        any enemy in range, walls do not matter
+#                 ally          a teammate in range, or yourself
+#                 open-square   an empty square in range
+#    range        How many squares away (default 1)
+#    area         Size of the square blast: 3 means 3 by 3. Odd numbers only.
+#    type         hard, sharp, energy, mental or stun
+#    to-hit       2+ to 6+, or auto (default)
+#    damage       A number such as 2, or a die roll such as 1-6
+#    push         Squares the target is knocked straight back
+#    pull         yes = target is dragged next to you
+#    stun         yes = target also loses its next turn
+#    bleed        Target loses 1 hit point at the start of this many turns
+#    weaken       Target takes this much extra from every hit until your next turn
+#    steal        yes = take one thing the target carries, flags first
+#    swap         yes = trade places with the target
+#    turncoat     yes = the target hits itself with its own basic strike
+#    chain        Jumps to this many more enemies, each within 2 squares
+#    toss         yes = throw the target to the square behind you
+#    dash         yes = run up to the target before you hit it
+#    recoil       Squares YOU are knocked back
+#    wander       yes = the target staggers in a random direction
+#    through-walls  yes = a line that walls and heroes do not stop
+#    heal         Hit points given to the target
+#    refresh      yes = the target gets its move and strike back this turn
+#    wall         Raises a wall this many squares long
+#    fog          Fog this many squares wide; blocks lines, not movement
+#    trap         Leaves a trap that does this much damage
+#    lasts        For wall, fog and trap: how many of your turns (default 1)
+#    teleport     yes = you appear on the chosen square
+#    go-home      yes = the target returns to its base and drops any flags
+#
+#  passive:   something that is always on
+#    move, hp, strikes      Extra moves, hit points or strikes per turn
+#    to-hit                 Added to your die rolls
+#    damage                 Added to all your damage
+#    touch-damage           Added to strikes against heroes next to you
+#    damage-times           Multiplies your damage (after adding)
+#    dodge, ranged-dodge    Makes you harder to hit (all, or non-touch only)
+#    reach                  Extra squares for your basic strike
+#    regen                  Hit points back at the start of your turn
+#    thorns                 Damage to anyone who strikes you by touch
+#    armor                  Damage taken off each hit: one number for every type,
+#                           or a list: { hard: 1, sharp: 1 }
+#    ally-armor             Same, for teammates next to you
+#    immune, absorb, reflect   Lists of types: [energy, mental]. Absorb heals 1.
+#                           Reflect sends line strikes back.
+#    flag-move, flag-dodge  Bonus while carrying a flag
+#    extra-powers           Draw this many more powers before the game starts
+#    diagonal               yes = move and strike diagonally
+#    walk-through-walls     yes = pass through walls and heroes
+#    jump-over              yes = pass over heroes and walls in your way
+#    anchored               yes = cannot be pushed, pulled, tossed or swapped
+#    free-pickup            yes = picking things up does not use your strike
+#
+#  reaction:  something that happens by itself
+#    when         and do          what happens
+#    targeted         dodge       a strike that would hit you misses
+#    hurt             strike-back you hit back if the attacker is next to you
+#    hurt             rage        your next strike does "amount" more damage
+#    dying            survive     you stay on 1 hit point
+#    dead             explode     blast of "area", "type" and "amount"
+#    miss             hit-anyway  your miss becomes a hit
+#    amount       Number used above (default 1)
+#    area, type   Used by explode (default 3 and energy)
+#    once         yes (default) = one time per game, no = every time
+# ============================================================================
+
+cards:
+
+  # ------------------------------------------------------------ POWERS: strikes
+
+  - name: Hot Take
+    kind: power
+    icon: fire-breath
+    rules: Breathe fire in a straight line, 4 squares. 2 energy damage on 3+.
+    strike:
+      aim: line
+      range: 4
+      type: energy
+      to-hit: 3+
+      damage: 2
+
+  - name: Applause Break
+    kind: power
+    icon: wind-slap
+    rules: Clap so hard that everyone next to you, corners included, takes 1 hard damage on 3+ and flies back 1 square.
+    strike:
+      aim: around-me
+      area: 3
+      type: hard
+      to-hit: 3+
+      damage: 1
+      push: 1
+
+  - name: Unsolicited Advice
+    kind: power
+    icon: talk
+    rules: You have notes. 2 mental damage on 4+ in a straight line, 5 squares. Walls and heroes do not stop it.
+    strike:
+      aim: line
+      range: 5
+      type: mental
+      to-hit: 4+
+      damage: 2
+      through-walls: yes
+
+  - name: Withering Look
+    kind: power
+    icon: angry-eyes
+    rules: Stun a hero up to 6 squares away in a straight line on 4+. Stunned heroes miss their next turn.
+    strike:
+      aim: line
+      range: 6
+      type: stun
+      to-hit: 4+
+      stun: yes
+
+  - name: Backyard Wrestler
+    kind: power
+    icon: grab
+    rules: 2 hard damage by touch on 4+, and you toss the target over your shoulder to the square behind you.
+    strike:
+      aim: touch
+      type: hard
+      to-hit: 4+
+      damage: 2
+      toss: yes
+
+  - name: Paper Cut
+    kind: power
+    icon: paper
+    rules: 1 sharp damage by touch on 2+. The target also loses 1 hit point at the start of its next 2 turns.
+    strike:
+      aim: touch
+      type: sharp
+      to-hit: 2+
+      damage: 1
+      bleed: 2
+
+  - name: Cold Shoulder
+    kind: power
+    icon: snowflake-2
+    rules: 1 energy damage by touch on 4+, and the target is stunned.
+    strike:
+      aim: touch
+      type: energy
+      to-hit: 4+
+      damage: 1
+      stun: yes
+
+  - name: Running Start
+    kind: power
+    icon: comet-spark
+    rules: Charge up to 4 squares in a straight line and hit the first hero you meet. 2 hard damage on 3+, and it flies back 2 squares.
+    strike:
+      aim: line
+      range: 4
+      type: hard
+      to-hit: 3+
+      damage: 2
+      push: 2
+      dash: yes
+
+  - name: Gossip
+    kind: power
+    icon: chat-bubble
+    rules: 1 mental damage on 3+, 4 squares in a straight line. Then it spreads to 2 more enemies, each within 2 squares of the last.
+    strike:
+      aim: line
+      range: 4
+      type: mental
+      to-hit: 3+
+      damage: 1
+      chain: 2
+
+  - name: Terrible Singing
+    kind: power
+    icon: sonic-shout
+    rules: Everyone within 2 squares takes 1 mental damage on 3+. Friends are not spared.
+    strike:
+      aim: around-me
+      area: 5
+      type: mental
+      to-hit: 3+
+      damage: 1
+
+  - name: Acid Reflux
+    kind: power
+    icon: acid-blob
+    rules: 1 sharp damage on 3+, 2 squares in a straight line. Until your next turn the target takes 1 extra from every hit.
+    strike:
+      aim: line
+      range: 2
+      type: sharp
+      to-hit: 3+
+      damage: 1
+      weaken: 1
+
+  - name: Static Cling
+    kind: power
+    icon: static-waves
+    rules: 1 energy damage on 3+, 5 squares in a straight line, and you drag the target next to you.
+    strike:
+      aim: line
+      range: 5
+      type: energy
+      to-hit: 3+
+      damage: 1
+      pull: yes
+
+  - name: Yoink
+    kind: power
+    icon: snatch
+    rules: Take one thing from a hero up to 3 squares away in a straight line, on 4+. Flags first.
+    strike:
+      aim: line
+      range: 3
+      type: hard
+      to-hit: 4+
+      steal: yes
+
+  - name: Trading Places
+    kind: power
+    icon: body-swapping
+    rules: Instead of moving, swap places with an enemy up to 4 squares away on 3+. Walls do not matter.
+    strike:
+      cost: move
+      aim: anyone
+      range: 4
+      type: mental
+      to-hit: 3+
+      swap: yes
+
+  - name: Stop Hitting Yourself
+    kind: power
+    icon: slap
+    rules: An enemy within 4 squares hits itself with its own basic strike, on 3+. Walls do not matter.
+    strike:
+      aim: anyone
+      range: 4
+      type: mental
+      to-hit: 3+
+      turncoat: yes
+
+  - name: Vertigo
+    kind: power
+    icon: spiral-tentacle
+    rules: 1 mental damage on 3+ to an enemy within 3 squares, and it staggers in a random direction. Walls do not matter.
+    strike:
+      aim: anyone
+      range: 3
+      type: mental
+      to-hit: 3+
+      damage: 1
+      wander: yes
+
+  - name: Big Finish
+    kind: power
+    icon: bright-explosion
+    uses: 2
+    rules: 1-6 energy damage in a straight line, 3 squares, on 4+. It kicks you back 1 square. Works twice per game.
+    strike:
+      aim: line
+      range: 3
+      type: energy
+      to-hit: 4+
+      damage: 1-6
+      recoil: 1
+
+  # ------------------------------------------------- POWERS: help and movement
+
+  - name: Instant Hedge
+    kind: power
+    icon: tree-roots
+    rules: Grow a hedge 3 squares long, up to 4 squares away. It is a wall until your next turn.
+    strike:
+      aim: open-square
+      range: 4
+      wall: 3
+
+  - name: Kiss It Better
+    kind: power
+    icon: heart-plus
+    rules: You or a teammate within 2 squares gets 2 hit points back.
+    strike:
+      aim: ally
+      range: 2
+      heal: 2
+
+  - name: Pep Talk
+    kind: power
+    icon: megaphone
+    rules: A teammate within 3 squares gets its move and strike back this turn.
+    strike:
+      aim: ally
+      range: 3
+      refresh: yes
+
+  - name: Blink Twice
+    kind: power
+    icon: teleport
+    rules: Instead of moving, appear on any open square within 4. Walls do not matter.
+    strike:
+      cost: move
+      aim: open-square
+      range: 4
+      teleport: yes
+
+  - name: Zoomies
+    kind: power
+    icon: sprint
+    rules: Move 2 extra squares each turn.
+    passive:
+      move: 2
+
+  - name: Doors Are Optional
+    kind: power
+    icon: ghost
+    rules: Walk through walls and heroes. You must stop on an open square.
+    passive:
+      walk-through-walls: yes
+
+  - name: Corner Cutter
+    kind: power
+    icon: crossed-slashes
+    rules: You can move and strike diagonally.
+    passive:
+      diagonal: yes
+
+  # --------------------------------------------------------- POWERS: always on
+
+  - name: Thick Skull
+    kind: power
+    icon: brain-freeze
+    rules: Mental damage and stuns do nothing to you.
+    passive:
+      immune: [mental, stun]
+
+  - name: Calloused
+    kind: power
+    icon: rhinoceros-horn
+    rules: Take 1 less damage from every hard or sharp hit.
+    passive:
+      armor: { hard: 1, sharp: 1 }
+
+  - name: Spicy Food Champion
+    kind: power
+    icon: chili-pepper
+    rules: Energy damage gives you 1 hit point instead of hurting you.
+    passive:
+      absorb: [energy]
+
+  - name: Big Boned
+    kind: power
+    icon: muscle-fat
+    rules: Start with 3 extra hit points.
+    passive:
+      hp: 3
+
+  - name: Walk It Off
+    kind: power
+    icon: bandaged
+    rules: Get 1 hit point back at the start of your turn.
+    passive:
+      regen: 1
+
+  - name: Cactus Hugger
+    kind: power
+    icon: cactus
+    rules: Anyone who strikes you by touch takes 1 sharp damage.
+    passive:
+      thorns: 1
+
+  - name: Hard To Look At
+    kind: power
+    icon: sunbeams
+    rules: Strikes from a distance are 2 harder to land on you.
+    passive:
+      ranged-dodge: 2
+
+  - name: Double Dip
+    kind: power
+    icon: double-shot
+    rules: Strike twice each turn, but subtract 1 from your rolls.
+    passive:
+      strikes: 1
+      to-hit: -1
+
+  - name: Lucky Socks
+    kind: power
+    icon: socks
+    rules: Add 1 to your strike rolls.
+    passive:
+      to-hit: 1
+
+  - name: Knuckle Sandwich
+    kind: power
+    icon: fist
+    rules: Your touch strikes do 1 extra damage.
+    passive:
+      touch-damage: 1
+
+  - name: Noodle Arms
+    kind: power
+    icon: curled-tentacle
+    rules: Your basic strike reaches 1 extra square, in a straight line.
+    passive:
+      reach: 1
+
+  - name: Group Hug
+    kind: power
+    icon: three-friends
+    rules: Teammates next to you take 1 less damage from every hit.
+    passive:
+      ally-armor: 1
+
+  - name: Sticky Fingers
+    kind: power
+    icon: sticky-boot
+    rules: Picking things up does not use your strike.
+    passive:
+      free-pickup: yes
+
+  - name: Stubborn
+    kind: power
+    icon: anchor
+    rules: Nothing can push, pull, toss or swap you. Take 1 less hard damage.
+    passive:
+      anchored: yes
+      armor: { hard: 1 }
+
+  - name: Flag Fever
+    kind: power
+    icon: flying-flag
+    rules: While you carry a flag, move 1 extra square and be 1 harder to hit.
+    passive:
+      flag-move: 1
+      flag-dodge: 1
+
+  - name: Overachiever
+    kind: power
+    icon: laurels-trophy
+    rules: Draw 2 extra powers before the game starts.
+    passive:
+      extra-powers: 2
+
+  # ------------------------------------------------------------ POWERS: secret
+
+  - name: Clapback
+    kind: power
+    icon: boxing-glove-surprise
+    secret: yes
+    rules: When a hero next to you hurts you, you hit back with your basic strike.
+    reaction:
+      when: hurt
+      do: strike-back
+      once: no
+
+  - name: Holding a Grudge
+    kind: power
+    icon: enrage
+    secret: yes
+    rules: After you are hurt, your next strike does 2 extra damage.
+    reaction:
+      when: hurt
+      do: rage
+      amount: 2
+      once: no
+
+  - name: Nope
+    kind: power
+    icon: stop-sign
+    secret: yes
+    rules: Once per game, a strike that would hit you misses.
+    reaction:
+      when: targeted
+      do: dodge
+
+  - name: Sore Loser
+    kind: power
+    icon: mine-explosion
+    secret: yes
+    rules: When you die, you explode. Everyone next to you, corners included, takes 3 energy damage.
+    reaction:
+      when: dead
+      do: explode
+      amount: 3
+      area: 3
+      type: energy
+
+  - name: Playing Possum
+    kind: power
+    icon: half-dead
+    secret: yes
+    rules: The first time you would die, stay on 1 hit point instead.
+    reaction:
+      when: dying
+      do: survive
+
+  - name: Main Character
+    kind: power
+    icon: star-swirl
+    secret: yes
+    rules: Once per game, when you miss, you hit instead.
+    reaction:
+      when: miss
+      do: hit-anyway
+
+  # ------------------------------------------------------------------- GADGETS
+
+  - name: Toast Launcher
+    kind: gadget
+    icon: toaster
+    rules: 2 hard damage on 4+, 5 squares in a straight line. Golden brown.
+    strike:
+      aim: line
+      range: 5
+      type: hard
+      to-hit: 4+
+      damage: 2
+
+  - name: Laser Pointer
+    kind: gadget
+    icon: laser-precision
+    rules: 1 energy damage on 2+, 8 squares in a straight line.
+    strike:
+      aim: line
+      range: 8
+      type: energy
+      to-hit: 2+
+      damage: 1
+
+  - name: Shaken Soda
+    kind: gadget
+    icon: soda-can
+    rules: Throw it up to 4 squares. Everyone in a 3 by 3 area takes 1 energy damage on 3+ and is blown back 1 square.
+    strike:
+      aim: throw
+      range: 4
+      area: 3
+      type: energy
+      to-hit: 3+
+      damage: 1
+      push: 1
+
+  - name: Folding Chair
+    kind: gadget
+    icon: wooden-chair
+    rules: 2 hard damage by touch on 3+, and the target flies back 1 square.
+    strike:
+      aim: touch
+      type: hard
+      to-hit: 3+
+      damage: 2
+      push: 1
+
+  - name: Cocktail Umbrella
+    kind: gadget
+    icon: umbrella
+    rules: You are 1 harder to hit from a distance, and take 1 less energy damage.
+    passive:
+      ranged-dodge: 1
+      armor: { energy: 1 }
+
+  - name: Rocket Skates
+    kind: gadget
+    icon: roller-skate
+    rules: Move 2 extra squares each turn.
+    passive:
+      move: 2
+
+  - name: Disco Ball
+    kind: gadget
+    icon: ball-glow
+    rules: Energy strikes in a line bounce off you and hit whoever fired them.
+    passive:
+      reflect: [energy]
+
+  - name: Haunted Kazoo
+    kind: gadget
+    icon: ocarina
+    rules: Everyone within 2 squares takes 1 mental damage on 4+ and staggers in a random direction.
+    strike:
+      aim: around-me
+      area: 5
+      type: mental
+      to-hit: 4+
+      damage: 1
+      wander: yes
+
+  - name: Grapple Plunger
+    kind: gadget
+    icon: plunger
+    rules: Yank a hero up to 6 squares away in a straight line so it lands next to you, on 3+.
+    strike:
+      aim: line
+      range: 6
+      type: hard
+      to-hit: 3+
+      pull: yes
+
+  - name: Emergency Sandwich
+    kind: gadget
+    icon: sandwich
+    uses: 3
+    rules: You or a teammate next to you gets 3 hit points back. Three bites.
+    strike:
+      aim: ally
+      range: 1
+      heal: 3
+
+  - name: Return Label
+    kind: gadget
+    icon: cardboard-box-closed
+    uses: 2
+    rules: Instead of moving, go straight back to your base. Flags are left behind. Works twice.
+    strike:
+      cost: move
+      aim: ally
+      range: 1
+      go-home: yes
+
+  - name: Tinfoil Hat
+    kind: gadget
+    icon: party-hat
+    rules: Mental damage does nothing to you.
+    passive:
+      immune: [mental]
+
+  - name: Bubble Wrap Suit
+    kind: gadget
+    icon: bubbles
+    rules: Take 1 less damage from every hit, but move 1 square less.
+    passive:
+      armor: 1
+      move: -1
+
+  - name: Banana Peel
+    kind: gadget
+    icon: banana-peel
+    rules: Leave a peel on an open square within 3. The next hero to step there takes 1 hard damage and stops.
+    strike:
+      aim: open-square
+      range: 3
+      trap: 1
+      lasts: 9
+
+  - name: Fog Machine
+    kind: gadget
+    icon: fog
+    rules: Fill a 3 by 3 area up to 4 squares away with fog until your next turn. Line strikes cannot pass through it.
+    strike:
+      aim: open-square
+      range: 4
+      fog: 3
+
+  - name: Novelty Cannon
+    kind: gadget
+    icon: cannon
+    rules: 3 hard damage on 5+, 4 squares in a straight line. The target flies back 3 squares and you slide back 1.
+    strike:
+      aim: line
+      range: 4
+      type: hard
+      to-hit: 5+
+      damage: 3
+      push: 3
+      recoil: 1
+
+  - name: Butterfly Net
+    kind: gadget
+    icon: bug-net
+    rules: Stun a hero next to you on 3+.
+    strike:
+      aim: touch
+      type: stun
+      to-hit: 3+
+      stun: yes
+
+  - name: Fishing Rod
+    kind: gadget
+    icon: fishing-hook
+    rules: Hook one thing off a hero up to 5 squares away in a straight line, on 4+. Flags first.
+    strike:
+      aim: line
+      range: 5
+      type: sharp
+      to-hit: 4+
+      steal: yes
+
+  - name: Lucky Penny
+    kind: gadget
+    icon: coinflip
+    rules: Add 1 to your strike rolls.
+    passive:
+      to-hit: 1
+
+  - name: Trampoline Boots
+    kind: gadget
+    icon: bouncing-spring
+    rules: Bounce over heroes and walls when you move. You must land on an open square.
+    passive:
+      jump-over: yes
+
+  - name: Participation Trophy
+    kind: gadget
+    icon: trophy
+    rules: You have 2 extra hit points while you carry it. Lose it and you lose them.
+    passive:
+      hp: 2
+
+  - name: Rubber Chicken
+    kind: gadget
+    icon: chicken
+    rules: Your touch strikes do 1 extra damage.
+    passive:
+      touch-damage: 1

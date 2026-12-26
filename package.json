@@ -1,0 +1,34 @@
+{
+  "name": "flagnabbit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "icons": "node scripts/icons.mjs",
+    "build": "node scripts/icons.mjs && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check-deck": "vitest run tests/deck.test.ts",
+    "e2e": "node tests/e2e.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-semi-condensed": "^6.0.0",
+    "@fontsource/bowlby-one": "^6.0.0",
+    "fflate": "^0.8.4",
+    "preact": "^11.3.0",
+    "three": "^0.188.0",
+    "trystero": "^0.27.0"
+  },
+  "devDependencies": {
+    "@iconify-json/game-icons": "^1.2.4",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.188.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.2",
+    "ws": "^8.23.4",
+    "yaml": "^2.9.1"
+  }
+}

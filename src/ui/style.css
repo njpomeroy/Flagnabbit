@@ -224,6 +224,14 @@ input[type='checkbox'] { width: 26px; height: 26px; accent-color: var(--trick); 
 .goal i { font-style: normal; }
 .goal .ok { color: #7cf29a; }
 .turn { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.watchbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.watchbar .btn .icon { width: 1em; height: 1em; }
+.watchbar .btn.main { min-width: 104px; }
+.paces { display: flex; padding: 3px; background: #1c2554; border-radius: 12px; }
+.paces button { min-height: 40px; padding: 0 13px; font-weight: 700; color: #c8d3f5; border-radius: 9px; }
+.paces button[aria-pressed='true'] { color: var(--ink); background: var(--white); }
+/* Two lines, so that the board does not jump when there is more to say. */
+.happening { height: 2.7em; overflow: auto; margin-top: 4px; font-size: 17px; line-height: 1.35; color: #dfe7ff; scrollbar-width: thin; scrollbar-color: #4a558c transparent; }
 .panel .btn { box-shadow: inset 0 -4px 0 #b6c6ec; }
 .panel .btn.main { box-shadow: inset 0 -4px 0 var(--gold-dark); }
 .panel .btn.quiet { color: #fff; box-shadow: none; }
@@ -401,6 +409,12 @@ details { margin-top: 4px; } summary { cursor: pointer; padding: 6px 0; font-wei
   .goal i { display: none; }
   .turn { gap: 2px; }
   .turn .btn { min-height: 40px; font-size: 16px; }
+  .turn.watched { flex: 1 0 100%; }
+  .watchbar { gap: 6px; }
+  .hero .btn { margin-left: auto; }
+  .watchbar .btn { padding-inline: 10px; } .watchbar .btn.main { min-width: 92px; }
+  .paces button { min-height: 36px; padding: 0 8px; font-size: 16px; }
+  .happening { font-size: 15.5px; }
   .top .btn.quiet { width: 40px; font-size: 0; gap: 0; padding: 0; }
   .top .btn.quiet .icon { font-size: 19px; }
   .long { display: none; }

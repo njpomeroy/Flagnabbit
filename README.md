@@ -25,6 +25,7 @@ Moving the camera:
 | Turn | Twist two fingers | Drag with the right button |
 | Tilt | Slide two fingers up or down | Drag with the right button |
 | Go close, or see everything | Double tap the floor | Double click the floor |
+| See what lies in a square | Tap it | Click it |
 
 The buttons on the screen do the same things. When you are close, a small map shows where you are; tap it to go somewhere else.
 

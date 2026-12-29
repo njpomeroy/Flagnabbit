@@ -184,6 +184,26 @@ const runs = {
     check((await state(a)).turn === 1, 'it is Ben’s turn');
   },
 
+  /** The board stops the sun, so nothing standing on it throws a shadow on the gears below. */
+  async shade() {
+    const a = await open(await context(), 'shade');
+    await a.waitForFunction(() => stage.board, null, { polling: 100 });
+    const lit = await a.evaluate(() => {
+      const { scene, board, ray } = stage;
+      scene.updateMatrixWorld(true);
+      const sun = scene.children.find((o) => o.isDirectionalLight);
+      const toSun = sun.position.clone().normalize();
+      const casters = board.group.children.filter((o) => o.isMesh && o.castShadow);
+      const out = [];
+      for (const x of [-3.5, 0, 3.5]) for (const z of [-4, 0, 4]) {
+        ray.set(toSun.clone().set(x, -0.6, z), toSun);
+        if (!ray.intersectObjects(casters, false).length) out.push(`${x},${z}`);
+      }
+      return out;
+    });
+    check(!lit.length, `sunlight passes through the board at ${lit.join(' ')}`);
+  },
+
   /** Fingers on a phone. What you grab stays under your finger. */
   async touch() {
     const ctx = await browser.newContext({ viewport: { width: 390, height: 760 }, isMobile: true, hasTouch: true });

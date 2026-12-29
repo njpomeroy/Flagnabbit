@@ -5,8 +5,8 @@ import { BASES, sqName } from '../engine/board';
 import { decode, type GameFile } from '../engine/codec';
 import { FACTIONS } from '../engine/factions';
 import { apply, createGame } from '../engine/game';
-import { basicStrike, canAct, cardOf, footprint, goalsHome, heroAt, living, neighbors, reachable, rollNeeded, setBook, sources, targets } from '../engine/rules';
-import type { Action, GameConfig, Sq, State } from '../engine/types';
+import { basicStrike, canAct, cardOf, footprint, goalsHome, heroAt, living, neighbors, reachable, itemsAt, rollNeeded, setBook, sources, targets } from '../engine/rules';
+import type { Action, GameConfig, Item, Sq, State } from '../engine/types';
 import { Session, cleanCode, fetchByCode, forget, savedGames, type Saved } from '../net/session';
 import { canGoLive } from '../net/wire';
 import { isMuted, setMuted, sound, wakeSound } from '../view/sound';
@@ -310,6 +310,8 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   const [mode, setMode] = useState<Mode>(NONE);
   const [hover, setHover] = useState<Sq>(-1);
   const [aimed, setAimed] = useState<Sq>(-1);
+  /** The square whose things are being looked at. */
+  const [looking, setLooking] = useState<Sq>(-1);
   const [passed, setPassed] = useState(-1);
   const [viewer, setViewer] = useState(ss.mine[0] ?? -1);
   const [mute, setMute] = useState(isMuted());
@@ -362,7 +364,7 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   }, [idle, nextSeat, ss.file]);
 
   /** Selects a hero and makes sure the player can see it. */
-  const pick = (h: number, go = false) => { sound.click(); setMode(NONE); setAimed(-1); setSel(h); if (go || stage.rig.small) stage.goToHero(h, go); };
+  const pick = (h: number, go = false) => { sound.click(); setLooking(-1); setMode(NONE); setAimed(-1); setSel(h); if (go || stage.rig.small) stage.goToHero(h, go); };
 
   // Labels on the board for what this player has to do.
   useEffect(() => {
@@ -379,7 +381,7 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
   }, [s, seat, needPass]);
 
   const act = (a: Action) => {
-    setMode(NONE); setAimed(-1);
+    setLooking(-1); setMode(NONE); setAimed(-1);
     if (a.a === 'end') acted.current = true;
     try { ss.act(a); } catch (e) { toast((e as Error).message); }
   };
@@ -418,12 +420,22 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
         aim = fists;
       }
     }
-    stage.mark({ aiming: !!src, squares, aim, prefer: squares.keys(), selected: d.busy ? s?.active ?? -1 : sel, notes: note });
+    stage.mark({ aiming: !!src, targeting: !!src || mode.k === 'give', squares, aim, prefer: squares.keys(), selected: d.busy ? s?.active ?? -1 : sel, notes: note });
   }, [s, hero, live, src, goals, focus, reach, fists, mode, sel, d.busy]);
 
   const fire = (q: Sq) => { if (hero && src) act({ a: 'strike', h: hero.id, c: src.uid, t: q }); };
   hub.hover = (q) => { if (q !== hover) setHover(q); };
+  /** The things that lie in a square, unless a hero stands on them. */
+  const lying = (q: Sq) => (s && q >= 0 && !heroAt(s, q) ? itemsAt(s, q) : []);
+  const found = src || mode.k === 'give' ? [] : lying(looking);
   hub.tap = (q, h) => {
+    // The first tap on a square with things in it shows what they are. The second one goes there.
+    if (h < 0 && !src && mode.k !== 'give' && q !== looking && lying(q).length) { sound.click(); setLooking(q); return true; }
+    const shut = found.length > 0;
+    setLooking(-1);
+    return play(q, h) || shut;
+  };
+  const play = (q: Sq, h: number): boolean => {
     if (d.busy) return false;
     if (!live || !hero || !s) { if (h >= 0) pick(h); return h >= 0; }
     if (src) {
@@ -453,7 +465,7 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
       const team = s && seat >= 0 ? s.heroes.filter((h) => h.seat === seat) : [];
       const n = Number(e.key);
       if (n >= 1 && n <= 3 && team[n - 1]?.state === 'in') pick(team[n - 1]!.id);
-      else if (e.key === 'Escape') { setMode(NONE); setAimed(-1); }
+      else if (e.key === 'Escape') { setLooking(-1); setMode(NONE); setAimed(-1); }
       else if (e.key === 'ArrowLeft') rig.slideBy(-0.3, 0);
       else if (e.key === 'ArrowRight') rig.slideBy(0.3, 0);
       else if (e.key === 'ArrowUp') rig.slideBy(0, -0.3);
@@ -523,8 +535,9 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
           <LivePanel s={ss} toast={toast} />
         </section>
       )}
-      {s && (show || roll) && (
+      {s && (show || roll || found.length > 0) && (
         <div class="above">
+          {found.length > 0 && !show && !roll && <Found items={found} sq={looking} go={hero && live && reach.has(looking) ? hero.name : ''} onGo={() => act({ a: 'move', h: hero!.id, path: reach.get(looking)! })} onClose={() => setLooking(-1)} />}
           {show && <div class={`cardshow ${show.how}`} key={show.card + show.hero + show.how} style={teamStyle(s.seats[(s.heroes[show.hero] ?? s.heroes[0]!).seat]?.faction ?? 4)}>
             <span class="by">{s.heroes[show.hero]?.name ?? ''} {{ used: 'uses', revealed: 'turns over', gained: 'learns' }[show.how]}</span><CardFace card={cardOf(show.card)} />
           </div>}
@@ -573,6 +586,21 @@ function Game({ session: ss, director: d, stage, hub, box, setBox, toast, show, 
         </Dialog>
       )}
     </>
+  );
+}
+
+/** What lies in a square of the board. */
+function Found({ items, sq, go, onGo, onClose }: { items: Item[]; sq: Sq; go: string; onGo: () => void; onClose: () => void }) {
+  return (
+    <section class="found" aria-label={`On ${sqName(sq)}`}>
+      <header><b>On {sqName(sq)}</b>{items.length > 1 && <small>{items.length} things</small>}</header>
+      <ul>{items.map((i) => (
+        <li key={i.uid}>{i.kind === 'gadget' ? <CardFace card={cardOf(i.card)} uses={i.uses} /> : (
+          <span class="face flagface" style={teamStyle(i.team)}><span class="art"><span class="flag" /></span><span class="name">{FACTIONS[i.team]!.name} flag</span></span>
+        )}</li>
+      ))}</ul>
+      <div class="row">{go && <Button small look="main" onClick={onGo}>Move {go} here</Button>}<Button small onClick={onClose}>Close</Button></div>
+    </section>
   );
 }
 

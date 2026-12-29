@@ -81,6 +81,72 @@ const code = (p) => p.locator('details textarea').inputValue({ timeout: 5000 });
 const state = (p) => p.evaluate(() => ({ round: director.state?.round, turn: director.state?.turn, winner: director.state?.winner, n: director.shown, busy: director.busy, pending: director.pending, file: director.session?.file.actions.length }));
 const settled = (p, n) => p.waitForFunction((k) => director.state && !director.busy && !director.held && director.pending === 0 && director.shown >= k, n ?? 0, { timeout: 25_000, polling: 100 });
 
+async function lookAtThings(name, viewport, twice) {
+  const ctx = await browser.newContext({ viewport, isMobile: true, hasTouch: true });
+  const a = await open(ctx, name);
+  await button(a, 'Play the computer').tap();
+  await setUp(a, 'Mossbacks', 'Stoke');
+  await settled(a);
+  await button(a, 'Skip the tour').tap();
+  await a.locator('.roster li').first().locator('button').first().tap();
+  await a.waitForFunction(() => stage.selected === 0 && stage.prefer.size > 0, null, { polling: 100 });
+  // Lay two gadgets and a flag in a square the hero can reach, one gadget far away, and one under a hero.
+  const put = await a.evaluate(() => {
+    const s = structuredClone(director.state);
+    const taken = (q) => s.heroes.some((h) => h.sq === q) || s.fields.some((f) => f.sq === q);
+    const near = [...stage.prefer].find((q) => !taken(q));
+    const far = [...Array(120).keys()].find((q) => q > 40 && q < 60 && !taken(q) && !stage.prefer.has(q) && !stage.world.children.some((m) => Math.abs(m.position.x - ((q % 10) - 4.5)) < 0.1 && Math.abs(m.position.z - (Math.floor(q / 10) - 5.5)) < 0.1));
+    const g = s.items.filter((i) => i.kind === 'gadget');
+    const lay = (i, sq) => { i.holder = -1; i.sq = sq; };
+    lay(g[0], near); lay(g[1], near); lay(s.items.find((i) => i.kind === 'flag' && i.team === 1), near);
+    lay(g[2], far); lay(g[3], s.heroes[4].sq);
+    director.state = s;
+    for (const i of s.items) stage.putItem(i);
+    director.onChange();
+    return { near, far, cards: [g[0].uid, g[1].uid], far1: g[2].uid, under: g[3].uid };
+  });
+  const still = async () => {
+    await button(a, 'See the whole board').tap();
+    await a.waitForFunction(() => { const { now, view: v } = stage.rig; return Math.abs(now.dist - v.dist) < 0.02 && now.at.distanceTo(v.at) < 0.02; }, null, { polling: 100 });
+    await a.waitForTimeout(700);
+  };
+  const gear = (uid) => a.evaluate((u) => { const r = stage.items.get(u).prop.root; const v = r.position.clone(); v.y += 0.44 * r.scale.y; v.project(stage.camera); return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight]; }, uid);
+  const names = () => a.locator('.found .name').allInnerTexts();
+  await still();
+
+  await a.touchscreen.tap(...(await gear(put.cards[0])));
+  await a.locator('.found').waitFor();
+  check((await names()).length === 3 && (await names()).includes('Mossbacks flag'), `everything in the square is listed: ${await names()}`);
+  check((await a.locator('.found .rules').allInnerTexts()).every((x) => x.length > 5), 'each gadget says what it does');
+  check((await state(a)).file === 0, 'looking does not play the game');
+  await a.waitForTimeout(400);
+  await a.screenshot({ path: shots + name + '.png' });
+  await button(a, 'Close').tap();
+  check(await a.locator('.found').count() === 0, 'the list closes');
+
+  await a.touchscreen.tap(...(await gear(put.far1)));
+  await a.locator('.found').waitFor();
+  check((await names()).length === 1, 'a square out of reach works too');
+  check(await a.locator('.found').getByRole('button', { name: /^Move/ }).count() === 0, 'and offers no way to go there');
+  await a.keyboard.press('Escape');
+  check(await a.locator('.found').count() === 0, 'Escape closes the list');
+
+  await a.touchscreen.tap(...(await gear(put.under)));
+  await a.waitForTimeout(200);
+  check(await a.locator('.found').count() === 0, 'under a hero, nothing is listed');
+
+  await a.locator('.roster li').first().locator('button').first().tap();
+  await still();
+  const spot = await gear(put.cards[0]);
+  await a.touchscreen.tap(...spot);
+  await a.locator('.found').waitFor();
+  // On a phone the list can cover the square, so the button is the way there.
+  if (twice) await a.touchscreen.tap(...spot); else await a.locator('.found').getByRole('button', { name: /^Move/ }).tap();
+  await settled(a, 1);
+  check(await a.evaluate((q) => director.state.heroes[0].sq === q, put.near), 'the hero goes there');
+  check(await a.locator('.found').count() === 0, 'the list is gone after the move');
+}
+
 const runs = {
   /** Two people who never have the page open at the same time. */
   async mail() {
@@ -293,6 +359,10 @@ const runs = {
     check(await a.evaluate((q) => director.state.heroes[2].sq === q, go.q), 'a tap on a blue square moves the hero there');
     await a.screenshot({ path: shots + 'touch.png' });
   },
+
+  /** A tap on a square with things in it lists them all. Going there takes a second tap, or the button. */
+  items: () => lookAtThings('items', { width: 390, height: 760 }, false),
+  itemsTablet: () => lookAtThings('itemsTablet', { width: 1180, height: 820 }, true),
 
   /** One person against three computers, to the end. The computer also plays our side. */
   async solo() {

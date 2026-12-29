@@ -14,11 +14,13 @@ export function RuleBook() {
           <li><b>Pinch</b> to zoom, <b>twist</b> two fingers to turn, and slide two fingers up or down to tilt.</li>
           <li><b>Double tap</b> the floor to go close, and again to see the whole board.</li>
           <li>Tap a hero in the bar at the top to find them. Tap the small map to go somewhere else.</li>
+          <li>Tap a square with <b>things lying in it</b> to see what they are. Tap it again to go there.</li>
         </ul>
       ) : (
         <ul>
           <li><b>Drag</b> to move the board, <b>scroll</b> to zoom to the pointer, and drag with the right button to turn and tilt.</li>
           <li><b>Double click</b> the floor to go close, and again to see the whole board.</li>
+          <li>Click a square with <b>things lying in it</b> to see what they are. Click it again to go there.</li>
           <li>Keys: 1, 2 and 3 pick a hero. The arrows move the board, [ and ] turn it, + and - zoom, and 0 shows all of it.</li>
         </ul>
       )}

@@ -39,6 +39,9 @@ interface Actor extends HeroModel {
 interface Loose { prop: Prop; item: Item; holder: number; sq: Sq; pos: T.Vector3; hop: number }
 
 const SIDE = new T.Vector3();
+/** Where a finger can touch a thing that lies around: lines from one point to another, and how thick they are. */
+const GEAR_SHAPE = [[new T.Vector3(0, 0.44, 0), new T.Vector3(0, 0.441, 0), 0.42]] as const;
+const FLAG_SHAPE = [[new T.Vector3(0, 0, 0), new T.Vector3(0, 1.1, 0), 0.12], [new T.Vector3(0.12, 0.9, 0), new T.Vector3(0.46, 0.9, 0), 0.2]] as const;
 
 /** The same shapes as the bases: circle, square, triangle. */
 const SHAPES = ['<circle cx="5" cy="5" r="4.4"/>', '<path d="M1 1H9V9H1Z"/>', '<path d="M5 .6 9.8 9.4H.2Z"/>'].map((x) => `<svg viewBox="0 0 10 10">${x}</svg>`);
@@ -78,6 +81,8 @@ export class Stage {
   private quality = LOW ? -1 : 2;
   private dead = false;
   private selected = -1;
+  /** Set while a tap picks a target. Then things on the floor are not in the way. */
+  private targeting = false;
   private viewers: number[] = [];
   private ro: ResizeObserver;
 
@@ -263,6 +268,18 @@ export class Stage {
       if (gap < (this.rig.small ? 0.34 : 0.28) && d < best) { best = d; hero = a; }
     }
     const hit = this.ray.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), new T.Vector3());
+    // The nearest thing lying in a square without a hero. It stands above the floor, so on the screen it can cover the square behind.
+    let lying = -1;
+    if (!this.targeting) for (const l of this.items.values()) {
+      if (l.holder >= 0 || [...this.actors.values()].some((a) => !a.gone && a.sq === l.sq)) continue;
+      for (const [from, to, wide] of l.item.kind === 'flag' ? FLAG_SHAPE : GEAR_SHAPE) {
+        const on = new T.Vector3();
+        const gap = Math.sqrt(this.ray.ray.distanceSqToSegment(l.prop.root.localToWorld(from.clone()), l.prop.root.localToWorld(to.clone()), on));
+        const d = on.distanceTo(this.ray.ray.origin);
+        if (gap < wide * l.prop.root.scale.x && d < best) { best = d; lying = l.sq; }
+      }
+    }
+    if (lying >= 0) return { sq: lying, hero: -1 };
     let sq = -1;
     if (hit) {
       const c = Math.floor(hit.x + COLS / 2), r = Math.floor(hit.z + ROWS / 2);
@@ -321,8 +338,9 @@ export class Stage {
   // --------------------------------------------------------------- highlighting
 
   /** Lights up squares. `aim` squares also get spinning brackets; notes appear above heroes. */
-  mark(o: { aiming?: boolean; squares?: Map<Sq, Tint>; aim?: Sq[]; prefer?: Iterable<Sq>; selected?: number; notes?: Map<number, string> }) {
+  mark(o: { aiming?: boolean; targeting?: boolean; squares?: Map<Sq, Tint>; aim?: Sq[]; prefer?: Iterable<Sq>; selected?: number; notes?: Map<number, string> }) {
     this.aiming = !!o.aiming;
+    this.targeting = !!o.targeting;
     this.board?.paintSquares(o.squares ?? new Map());
     this.prefer = new Set(o.prefer ?? []);
     this.selected = o.selected ?? -1;

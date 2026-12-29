@@ -148,6 +148,24 @@ async function lookAtThings(name, viewport, twice) {
 }
 
 const runs = {
+  /** Safari can leave pieces of the title behind when they are painted outside its box. */
+  async title() {
+    const a = await open(await context(), 'title');
+    await a.evaluate(() => document.fonts.ready);
+    for (const width of [320, 390, 760, 820, 1024, 1366, 1920]) {
+      await a.setViewportSize({ width, height: 860 });
+      const gap = await a.evaluate(() => {
+        const h = document.querySelector('.mast h1');
+        const text = document.createRange();
+        text.selectNodeContents(h);
+        const [t, box, stroke] = [text.getBoundingClientRect(), h.getBoundingClientRect(), parseFloat(getComputedStyle(h).webkitTextStrokeWidth) / 2];
+        return Math.min(t.left - stroke - box.left, box.right - t.right - stroke);
+      });
+      check(gap >= 0, `the title fits its box at ${width} pixels wide (${gap.toFixed(1)})`);
+      check(await a.evaluate(() => { const m = document.querySelector('main.title'); return m.scrollWidth <= m.clientWidth; }), `no sideways scrolling at ${width} pixels wide`);
+    }
+  },
+
   /** Two people who never have the page open at the same time. */
   async mail() {
     const [A, B] = [await context(), await context()];
@@ -248,6 +266,26 @@ const runs = {
     await a.getByRole('heading', { name: 'Pass it to Ben' }).waitFor();
     await button(a, 'I’m Ben').click();
     check((await state(a)).turn === 1, 'it is Ben’s turn');
+  },
+
+  /** The board stops the sun, so nothing standing on it throws a shadow on the gears below. */
+  async shade() {
+    const a = await open(await context(), 'shade');
+    await a.waitForFunction(() => stage.board, null, { polling: 100 });
+    const lit = await a.evaluate(() => {
+      const { scene, board, ray } = stage;
+      scene.updateMatrixWorld(true);
+      const sun = scene.children.find((o) => o.isDirectionalLight);
+      const toSun = sun.position.clone().normalize();
+      const casters = board.group.children.filter((o) => o.isMesh && o.castShadow);
+      const out = [];
+      for (const x of [-3.5, 0, 3.5]) for (const z of [-4, 0, 4]) {
+        ray.set(toSun.clone().set(x, -0.6, z), toSun);
+        if (!ray.intersectObjects(casters, false).length) out.push(`${x},${z}`);
+      }
+      return out;
+    });
+    check(!lit.length, `sunlight passes through the board at ${lit.join(' ')}`);
   },
 
   /** Fingers on a phone. What you grab stays under your finger. */
@@ -390,6 +428,73 @@ const runs = {
     // The game is still there after a reload.
     await a.reload();
     await a.getByText('Finished').waitFor();
+  },
+
+  /** Nobody plays. Watch, pause, step, change the speed, leave, come back, and see the end. */
+  async watch() {
+    const a = await open(await context(), 'watch');
+    await button(a, 'Play with friends').click();
+    for (const team of ['Cinders', 'Mossbacks', 'Tinkers', 'Jolts']) await a.getByLabel(`Who plays ${team}`).selectOption('bot');
+    await button(a, 'Watch them play').click();
+    await a.waitForFunction(() => director.watching && director.shown >= 1, null, { polling: 50 });
+    await button(a, 'Pause').click();
+    const at = () => a.evaluate(() => ({ n: director.shown, log: director.log.length, speed: stage.clock.speed }));
+    const was = await at();
+    await a.waitForTimeout(1500);
+    const now = await at();
+    check(now.speed === 0 && now.n === was.n && now.log === was.log, `a paused game stands still: ${JSON.stringify([was, now])}`);
+    const stops = () => a.waitForFunction(() => director.still && director.gate, null, { polling: 50 });
+    const seen = { card: 0, roll: 0 };
+    await button(a, 'Slow').click();
+    for (let i = 0; i < 70 && !(seen.card && seen.roll); i++) {
+      await button(a, 'Next').click();
+      // A second press cuts the scene short, but still stops at the next thing to look at.
+      if (await a.evaluate(() => !director.gate)) await a.evaluate(() => director.next());
+      await stops();
+      if (await a.locator('.cardshow .rules').count()) seen.card++;
+      if (await a.locator('.dice.hit, .dice.miss').count()) seen.roll++;
+    }
+    check(seen.card && seen.roll, `stepping stops at cards and rolls: ${JSON.stringify(seen)}`);
+    await a.screenshot({ path: shots + 'watch-step.png' });
+    // Things on the board can be looked at while the game is paused, even over a card or a roll.
+    await a.evaluate(() => {
+      const s = structuredClone(director.state);
+      const i = s.items.find((x) => x.kind === 'gadget');
+      i.holder = -1;
+      i.sq = [...Array(120).keys()].find((q) => !s.heroes.some((h) => h.sq === q) && !s.items.some((x) => x.sq === q));
+      director.state = s;
+      director.onChange();
+      window.lies = i.sq;
+    });
+    await a.waitForTimeout(100);
+    await a.evaluate(() => stage.hooks.tap(window.lies, -1));
+    await a.locator('.found .rules').waitFor();
+    check(await a.evaluate(() => director.still), 'looking does not start the game again');
+    await button(a, 'Close').click();
+    check(await a.locator('.found').count() === 0, 'the list closes');
+    // Every hand is open to a spectator, and closes again.
+    await a.locator('.roster li').nth(1).locator('button').first().click();
+    await a.locator('.card').first().waitFor();
+    check(await a.locator('.face.back').count() === 0, 'no card is face down');
+    check(await a.locator('.card.can').count() === 0, 'a spectator can use nothing');
+    await button(a, 'Close').click();
+    // Leave in the middle of a scene and come back: same place, and the list does not give the end away.
+    await button(a, 'Fast').click();
+    await button(a, 'Play').click();
+    const { n } = await at();
+    await a.waitForFunction((k) => director.shown > k + 2, n, { polling: 50 });
+    await a.getByRole('button', { name: 'Menu' }).click();
+    await button(a, 'Back to the title').click();
+    check((await at()).speed === 40, 'other games keep their own speed');
+    await a.getByText('Computers only, keep watching').click();
+    await a.waitForFunction((k) => director.watching && director.shown > k + 2, n, { polling: 50 });
+    check(await button(a, 'Fast').getAttribute('aria-pressed') === 'true', 'the speed is remembered');
+    await a.getByRole('button', { name: 'Menu' }).click();
+    await button(a, 'Skip to the end').click();
+    await a.locator('.ending h1').waitFor({ timeout: 60_000 });
+    check((await at()).n === (await state(a)).file, 'every action was shown');
+    await button(a, 'Play again').click();
+    await a.waitForFunction(() => director.watching && director.shown >= 1 && director.shown < 60, null, { polling: 50 });
   },
 };
 

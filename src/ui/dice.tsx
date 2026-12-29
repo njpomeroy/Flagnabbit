@@ -8,20 +8,21 @@ const SPOTS: Record<number, [number, number][]> = {
   1: [[0, 0]], 2: [[-1, -1], [1, 1]], 3: [[-1, -1], [0, 0], [1, 1]], 4: [[-1, -1], [1, 1], [-1, 1], [1, -1]],
   5: [[-1, -1], [1, 1], [-1, 1], [1, -1], [0, 0]], 6: [[-1, -1], [1, 1], [-1, 1], [1, -1], [-1, 0], [1, 0]],
 };
-export function DiceReadout({ roll, s }: { roll: Roll; s: State }) {
+export function DiceReadout({ roll, s, still }: { roll: Roll; s: State; still?: boolean }) {
   const [face, setFace] = useState(roll.die);
   useEffect(() => {
     if (roll.landed) { setFace(roll.die); return; }
+    if (still) return;
     let n = roll.die;
     const step = () => { n = (n + 1 + Math.floor(Math.random() * 4)) % 6 || 6; setFace(n); };
     step();
     const t = setInterval(step, 75);
     return () => clearInterval(t);
-  }, [roll]);
+  }, [roll, still]);
   const a = s.heroes[roll.by], v = s.heroes[roll.at];
   if (!a || !v) return null;
   return (
-    <div class={`dice ${roll.landed ? (roll.hit ? 'hit' : 'miss') : 'rolling'}`} style={teamStyle(s.seats[a.seat]!.faction)} role="status">
+    <div class={`dice ${roll.landed ? (roll.hit ? 'hit' : 'miss') : still ? '' : 'rolling'}`} style={teamStyle(s.seats[a.seat]!.faction)} role="status">
       <svg viewBox="-12 -12 24 24" aria-hidden="true"><rect x="-10.5" y="-10.5" width="21" height="21" rx="4.5" />{SPOTS[face]!.map(([x, y]) => <circle key={`${x}${y}`} cx={x * 5.4} cy={y * 5.4} r={face === 1 ? 3 : 2.15} />)}</svg>
       <span>
         <b>{roll.landed ? `${a.name} ${roll.hit ? 'hits' : 'misses'}${a.id === v.id ? '' : ` ${v.name}`}` : a.id === v.id ? `${a.name} rolls` : `${a.name} against ${v.name}`}</b>

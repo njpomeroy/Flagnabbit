@@ -59,6 +59,8 @@ export class Session {
   static open(saved: Saved): Session { return new Session(decode(saved.turn), saved.mine, saved.seen); }
 
   get started() { return ready(this.file); }
+  /** Nobody plays: every team is a computer. */
+  get watchOnly() { return this.file.cfg.seats.every((x) => x.bot); }
   get token() { return encode(this.file); }
   private refresh() {
     this.state = this.started ? replay(this.file).state : null;

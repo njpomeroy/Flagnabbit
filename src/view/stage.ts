@@ -231,6 +231,10 @@ export class Stage {
     else this.rig.sitAt(Math.atan2(p.x * 0.2, p.z), 0.8, snap);
   }
   attract(on: boolean) { this.rig.attract = on; }
+  /** Called after a card is shown and after a die lands, so that a spectator gets time to read. Nothing goes on until it is done. */
+  beat: ((what: 'card' | 'roll', card?: string) => Promise<void>) | null = null;
+  /** Goes up with every new game, so that a scene from the game before stops. */
+  private game = 0;
   /** Moves the camera to a hero and the squares around it. */
   goToHero(id: number, force = false) {
     const a = this.actors.get(id);
@@ -376,6 +380,7 @@ export class Stage {
 
   /** Clears the table and sets out a game exactly as it stands. */
   setGame(s: State, viewers: number[]) {
+    this.game++;
     this.clock.rush = false;
     this.viewers = viewers;
     this.scene.remove(this.world);
@@ -662,15 +667,20 @@ export class Stage {
 
   /** Acts out one action. The scene matches `after` when it finishes. */
   async play(events: Ev[], after: State): Promise<void> {
+    const { game } = this;
+    // Somebody who leaves in the middle of a scene takes its heroes away. What is left of it does not matter.
+    try { await this.scenes(events, after, game); } catch (e) { if (game === this.game) throw e; }
+  }
+  private async scenes(events: Ev[], after: State, game: number): Promise<void> {
     let shot: { h: number; card: string | null; from: Sq; to: Sq; type: keyof typeof TYPE_COLOR } | null = null;
     const launch = async (hit: boolean, victim?: Actor) => {
-      if (!shot) return;
+      if (!shot || game !== this.game) return;
       const s = shot;
       shot = null;
       await this.shoot(s, hit, victim);
     };
     for (const ev of events) {
-      if (this.dead) return;
+      if (this.dead || game !== this.game) return;
       if (shot && ev.e !== 'roll' && ev.e !== 'reveal' && ev.e !== 'slide') await launch(true);
       switch (ev.e) {
         case 'turn': {
@@ -692,7 +702,7 @@ export class Stage {
           const to = place(ev.to);
           if (ev.to !== a.sq) this.turn(a, a.root.position, to);
           this.look(a.root.position, to);
-          if (ev.card) this.hooks.show({ hero: ev.h, card: ev.card, how: 'used' });
+          if (ev.card) { this.hooks.show({ hero: ev.h, card: ev.card, how: 'used' }); await this.beat?.('card', ev.card); }
           sound.windup();
           await this.clock.run(ev.card ? 0.42 : 0.24, (k) => { const c = Math.sin(k * Math.PI * 0.5); a.body.scale.set(1 + c * 0.13, 1 - c * 0.17, 1 + c * 0.13); });
           break;
@@ -751,17 +761,20 @@ export class Stage {
           this.hooks.show({ hero: ev.h, card: ev.card, how: 'revealed' });
           this.fx.ring(this.actors.get(ev.h)!.root.position.clone(), GOLD, 1.2, 0.5);
           await this.clock.wait(0.85);
+          await this.beat?.('card', ev.card);
           break;
         case 'gain':
           sound.pick();
           this.hooks.show({ hero: ev.h, card: ev.card, how: 'gained' });
           await this.clock.wait(0.8);
+          await this.beat?.('card', ev.card);
           break;
         case 'die': await this.fall(this.actors.get(ev.v)!, ev.sq); break;
         case 'explode': {
           const p = place(ev.sq, 0.3);
           this.hooks.show({ hero: ev.v, card: ev.card, how: 'revealed' });
           await this.clock.wait(0.35);
+          await this.beat?.('card', ev.card);
           this.explode(p, ev.area);
           await this.clock.wait(0.35);
           break;
@@ -822,10 +835,13 @@ export class Stage {
       this.hooks.told(ev);
     }
     await launch(true);
+    if (game !== this.game) return;
     for (const a of this.actors.values()) { a.body.scale.setScalar(1); a.body.position.set(0, FOOT, 0); }
     this.sync(after);
   }
-  rest() { this.look(); this.hooks.show(null); this.hooks.roll(null); }
+  rest() { this.look(); this.tidy(); }
+  /** Puts away the card and the die. */
+  tidy() { this.hooks.show(null); this.hooks.roll(null); }
 
   private turn(a: Actor, from: T.Vector3, to: T.Vector3) { a.face = Math.atan2(to.x - from.x, to.z - from.z); a.busy = this.time + 1.1; }
   private mid(a: Actor) { return a.root.position.clone().add(new T.Vector3(0, a.tall * 0.52, 0)); }
@@ -857,13 +873,17 @@ export class Stage {
 
   /** The die is rolled on the panel, not on the board, so nothing gets in its way. */
   private async rollDie(by: number, at: number, die: number, need: number, hit: boolean) {
-    if (this.clock.rush) return;
+    // A spectator who hurries still gets to see what was rolled.
+    if (this.clock.rush && !this.beat) return;
+    const { game } = this;
     const r = { by, at, die, need, hit };
     sound.dice();
     this.hooks.roll({ ...r, landed: false });
     await this.clock.wait(0.6);
+    if (game !== this.game) return;
     this.hooks.roll({ ...r, landed: true });
     await this.clock.wait(0.42);
+    await this.beat?.('roll');
   }
 
   private async shoot(s: { h: number; card: string | null; from: Sq; to: Sq; type: keyof typeof TYPE_COLOR }, hit: boolean, victim?: Actor) {

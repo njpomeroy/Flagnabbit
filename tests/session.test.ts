@@ -84,6 +84,18 @@ test('games are saved and come back where they were', () => {
   expect(b.mine).toEqual([0]);
 });
 
+test('a game without people is worked out at once and watched from the start', () => {
+  const a = Session.create(cfg([true, true, true, true]), []);
+  expect(a.watchOnly).toBe(true);
+  expect(a.state!.winner).not.toBe(-1);
+  expect(a.seen).toBe(0);
+  a.watched(5);
+  const b = Session.open(savedGames()[0]!);
+  expect(b.seen).toBe(5);
+  expect(b.token).toBe(a.token);
+  expect(Session.create(cfg([false, true]), [0]).watchOnly).toBe(false);
+});
+
 test('two tabs with the same game keep each other up to date', async () => {
   const a = Session.create(cfg([false, false]), [0]);
   const b = copy(a, [1]);

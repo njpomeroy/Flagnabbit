@@ -7,6 +7,7 @@ A 3D capture-the-flag brawl for 2 to 4 players. Play live, or one turn at a time
 | You want to | Do this |
 | --- | --- |
 | Try it alone | **Play the computer** |
+| Just watch | **Watch the computers play**, or start a new game with every team set to "Computer". Pause it, step through it, or change the speed. Pick a hero to read their cards. |
 | Play by email | **Play with friends**, set the others to "A friend elsewhere", take your turn, then **Email** the link. The link is the game. |
 | Play live | Turn on **live play** in the same game and give the others the six-letter code. Turns then arrive by themselves. |
 | Share one device | Set several teams to "On this device" and pass it around. |
@@ -28,7 +29,7 @@ Moving the camera:
 
 The buttons on the screen do the same things. When you are close, a small map shows where you are; tap it to go somewhere else.
 
-Keys: `1` `2` `3` pick a hero, `Tab` walks through the squares you can choose, arrows move the board, `[` `]` turn it, `+` `-` zoom, `0` shows the whole board, `U` undo, `Esc` cancel.
+Keys: `1` `2` `3` pick a hero, `Tab` walks through the squares you can choose, arrows move the board, `[` `]` turn it, `+` `-` zoom, `0` shows the whole board, `U` undo, `Esc` cancel. While watching: `Space` pauses, `N` goes to the next card, roll or move.
 
 ## Write your own deck
 

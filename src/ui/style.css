@@ -85,7 +85,9 @@ small { font-size: 14px; }
 /* Title */
 .app > .title { position: absolute; inset: 0; display: flex; align-items: center; padding: 24px clamp(20px, 6vw, 88px); overflow: auto; pointer-events: none; }
 .mast { width: min(500px, 100%); margin: auto 0; color: var(--ink); pointer-events: auto; }
-.mast h1 { font-size: clamp(50px, 6.4vw, 92px); line-height: 1; letter-spacing: -0.02em; margin-left: -0.05em; color: var(--white); -webkit-text-stroke: 0.09em var(--ink); paint-order: stroke fill; filter: drop-shadow(0 0.07em 0 var(--red)); }
+/* The box must hold every painted pixel, stroke and shadow too. When the title moves, Safari on
+   iPad can leave behind any part that was painted outside it. The negative margins keep the layout as it was. */
+.mast h1 { font-size: clamp(50px, 6.4vw, 92px); line-height: 1; letter-spacing: -0.02em; width: max-content; padding: 0.12em 0.1em 0.22em; margin: -0.12em 0 -0.22em -0.15em; color: var(--white); -webkit-text-stroke: 0.09em var(--ink); stroke-miterlimit: 2; paint-order: stroke fill; filter: drop-shadow(0 0.07em 0 var(--red)); }
 .mast > p { margin: 22px 0 20px; padding: 12px 16px; font-size: 19px; font-weight: 600; line-height: 1.35; color: var(--white); background: var(--ink); border-radius: 12px; }
 .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .mast nav { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 18px; }
@@ -222,6 +224,14 @@ input[type='checkbox'] { width: 26px; height: 26px; accent-color: var(--trick); 
 .goal i { font-style: normal; }
 .goal .ok { color: #7cf29a; }
 .turn { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+.watchbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.watchbar .btn .icon { width: 1em; height: 1em; }
+.watchbar .btn.main { min-width: 104px; }
+.paces { display: flex; padding: 3px; background: #1c2554; border-radius: 12px; }
+.paces button { min-height: 40px; padding: 0 13px; font-weight: 700; color: #c8d3f5; border-radius: 9px; }
+.paces button[aria-pressed='true'] { color: var(--ink); background: var(--white); }
+/* Two lines, so that the board does not jump when there is more to say. */
+.happening { height: 2.7em; overflow: auto; margin-top: 4px; font-size: 17px; line-height: 1.35; color: #dfe7ff; scrollbar-width: thin; scrollbar-color: #4a558c transparent; }
 .panel .btn { box-shadow: inset 0 -4px 0 #b6c6ec; }
 .panel .btn.main { box-shadow: inset 0 -4px 0 var(--gold-dark); }
 .panel .btn.quiet { color: #fff; box-shadow: none; }
@@ -416,6 +426,12 @@ details { margin-top: 4px; } summary { cursor: pointer; padding: 6px 0; font-wei
   .goal i { display: none; }
   .turn { gap: 2px; }
   .turn .btn { min-height: 40px; font-size: 16px; }
+  .turn.watched { flex: 1 0 100%; }
+  .watchbar { gap: 6px; }
+  .hero .btn { margin-left: auto; }
+  .watchbar .btn { padding-inline: 10px; } .watchbar .btn.main { min-width: 92px; }
+  .paces button { min-height: 36px; padding: 0 8px; font-size: 16px; }
+  .happening { font-size: 15.5px; }
   .top .btn.quiet { width: 40px; font-size: 0; gap: 0; padding: 0; }
   .top .btn.quiet .icon { font-size: 19px; }
   .long { display: none; }

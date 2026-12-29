@@ -82,6 +82,24 @@ const state = (p) => p.evaluate(() => ({ round: director.state?.round, turn: dir
 const settled = (p, n) => p.waitForFunction((k) => director.state && !director.busy && !director.held && director.pending === 0 && director.shown >= k, n ?? 0, { timeout: 25_000, polling: 100 });
 
 const runs = {
+  /** Safari can leave pieces of the title behind when they are painted outside its box. */
+  async title() {
+    const a = await open(await context(), 'title');
+    await a.evaluate(() => document.fonts.ready);
+    for (const width of [320, 390, 760, 820, 1024, 1366, 1920]) {
+      await a.setViewportSize({ width, height: 860 });
+      const gap = await a.evaluate(() => {
+        const h = document.querySelector('.mast h1');
+        const text = document.createRange();
+        text.selectNodeContents(h);
+        const [t, box, stroke] = [text.getBoundingClientRect(), h.getBoundingClientRect(), parseFloat(getComputedStyle(h).webkitTextStrokeWidth) / 2];
+        return Math.min(t.left - stroke - box.left, box.right - t.right - stroke);
+      });
+      check(gap >= 0, `the title fits its box at ${width} pixels wide (${gap.toFixed(1)})`);
+      check(await a.evaluate(() => { const m = document.querySelector('main.title'); return m.scrollWidth <= m.clientWidth; }), `no sideways scrolling at ${width} pixels wide`);
+    }
+  },
+
   /** Two people who never have the page open at the same time. */
   async mail() {
     const [A, B] = [await context(), await context()];

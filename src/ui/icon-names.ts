@@ -4,5 +4,5 @@ export const UI_ICONS = [
   'rule-book', 'card-pick', 'envelope', 'wifi-router', 'dice-six-faces-four', 'skull-crossed-bones', 'trophy', 'eye-target', 'blade-drag',
   'crystal-ball', 'star-swirl', 'hearts', 'stopwatch', 'drop', 'broken-shield', 'enrage', 'sleepy', 'robot-golem', 'exit-door',
   'hamburger-menu', 'house', 'scroll-unfurled', 'anticlockwise-rotation', 'video-camera', 'fast-forward-button', 'crossed-swords', 'power-lightning',
-  'shield', 'backpack', 'podium', 'laurels-trophy', 'jester-hat', 'share', 'plain-circle', 'three-friends',
+  'shield', 'backpack', 'podium', 'laurels-trophy', 'jester-hat', 'share', 'plain-circle', 'play-button', 'pause-button', 'next-button', 'three-friends',
 ] as const;

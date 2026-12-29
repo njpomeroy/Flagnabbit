@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import type { Card } from '../deck/schema';
 import { FACTIONS } from '../engine/factions';
@@ -73,13 +74,15 @@ function whyNot(s: State, h: Hero, src: Source): string {
   if (!canAct(s, h)) return s.turn === h.seat ? 'Finished' : 'Not their turn';
   if (src.strike.cost === 'move' && (h.moveOver || h.steps > 0)) return 'Already moved';
   if (src.strike.cost === 'strike' && h.strikesLeft < 1) return 'No strike left';
-  return 'Nobody in reach';
+  return usable(s, h, src) ? 'Ready' : 'Nobody in reach';
 }
 
 export interface PanelProps {
   s: State; hero: Hero | null; seat: number; myTurn: boolean; mode: Mode; waiting: string; canUndo: boolean; confirm: string | null;
   setMode: (m: Mode) => void; act: (a: Action) => void; undo: () => void; onSend: (() => void) | null; onConfirm: () => void; pick: (h: number) => void;
   small: boolean; show: (at: Spot) => void;
+  /** The buttons for somebody who only watches, and what is happening. Whoever watches sees every card. */
+  watch?: { bar: ComponentChildren; text: string; close: () => void } | null;
 }
 export function Panel(p: PanelProps) {
   const { s, hero: h, mode, myTurn } = p;
@@ -110,15 +113,18 @@ export function Panel(p: PanelProps) {
             {live && <span title="Strikes left"><Icon n="punch" />{h.strikesLeft}</span>}
             {h.stunBy >= 0 && <em>Stunned</em>}{h.bleed > 0 && <em>Bleeding</em>}{h.weak > 0 && <em>Weakened</em>}{h.rage > 0 && <em>Furious</em>}
             {h.state !== 'in' && <em>Out</em>}{own && myTurn && h.done && h.state === 'in' && <em class="dim">Finished</em>}
+            {p.watch && <Button small onClick={p.watch.close}>Close</Button>}
           </div>
         ) : <div class="hero"><h2 class="wait">{p.waiting}</h2></div>}
         {p.seat >= 0 && <Goal s={s} seat={p.seat} show={p.show} />}
-        <div class="turn">
+        <div class={p.watch ? 'turn watched' : 'turn'}>
+          {p.watch?.bar}
           {myTurn && p.canUndo && <Button small look="quiet" icon="anticlockwise-rotation" onClick={p.undo}>Undo</Button>}
           {p.onSend && <Button look="main" icon="envelope" onClick={p.onSend}>Send the turn</Button>}
           {myTurn && <Button look={ready ? 'plain' : 'main'} onClick={() => p.act({ a: 'end' })}>End turn{ready > 0 && <span class="long">, {ready} still ready</span>}</Button>}
         </div>
       </div>
+      {p.watch && !h && <p class="happening">{p.watch.text}</p>}
 
       {h && p.small && (chosen || peek !== null) && mode.k !== 'give' ? (
         <Reading p={p} h={h} src={src} uid={chosen ? chosen.uid : peek!} aiming={!!chosen} live={live} onClose={() => { setPeek(null); p.setMode(NONE); }} />
@@ -139,7 +145,7 @@ export function Panel(p: PanelProps) {
             <div class="tiles" role="group" aria-label="Cards">
               {src.slice(0, 1).map((x) => <Tile key="fist" look="strike" icon="punch" name="Bare hands" can={live && usable(s, h, x)} onClick={() => (live && usable(s, h, x) ? p.setMode({ k: 'card', uid: -1 }) : setPeek(-1))} />)}
               {cards.map(({ o }) => {
-                const card = (own || o.revealed || s.cfg.openHands) && o.card ? cardOf(o.card) : null;
+                const card = (own || o.revealed || s.cfg.openHands || !!p.watch) && o.card ? cardOf(o.card) : null;
                 const use = src.find((x) => x.uid === o.uid);
                 const can = !!use && live && usable(s, h, use);
                 return <Tile key={o.uid} look={card ? cardLook(card) : 'secret'} icon={card?.icon ?? 'uncertainty'} name={card?.name ?? 'Face down'} can={can} spent={o.spent || o.uses === 0} onClick={() => (can ? p.setMode({ k: 'card', uid: o.uid }) : setPeek(o.uid))} />;
@@ -162,7 +168,7 @@ export function Panel(p: PanelProps) {
               );
             })}
             {cards.map(({ o, item }) => {
-              const seen = own || o.revealed || s.cfg.openHands;
+              const seen = own || o.revealed || s.cfg.openHands || !!p.watch;
               const card: Card | null = seen && o.card ? cardOf(o.card) : null;
               const use = src.find((x) => x.uid === o.uid);
               const can = !!use && live && usable(s, h, use);
@@ -218,7 +224,7 @@ function Reading({ p, h, src, uid, aiming, live, onClose }: { p: PanelProps; h: 
   const item = heldBy(s, h.id).find((i) => i.uid === uid) ?? null;
   const o = h.powers.find((x) => x.uid === uid);
   const id = o?.card ?? (item?.kind === 'gadget' ? item.card : undefined);
-  const seen = h.seat === p.seat || s.cfg.openHands || !o || o.revealed;
+  const seen = h.seat === p.seat || s.cfg.openHands || !!p.watch || !o || o.revealed;
   const card = seen && id ? cardOf(id) : null;
   const flag = item?.kind === 'flag' ? item : null;
   const name = uid === LEAP ? 'Jump off the board' : uid === -1 ? 'Bare hands' : flag ? `${FACTIONS[flag.team]!.name} flag` : card?.name ?? 'Face-down card';

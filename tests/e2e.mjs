@@ -321,6 +321,57 @@ const runs = {
     await a.reload();
     await a.getByText('Finished').waitFor();
   },
+
+  /** Nobody plays. Watch, pause, step, change the speed, leave, come back, and see the end. */
+  async watch() {
+    const a = await open(await context(), 'watch');
+    await button(a, 'Play with friends').click();
+    for (const team of ['Cinders', 'Mossbacks', 'Tinkers', 'Jolts']) await a.getByLabel(`Who plays ${team}`).selectOption('bot');
+    await button(a, 'Watch them play').click();
+    await a.waitForFunction(() => director.watching && director.shown >= 1, null, { polling: 50 });
+    await button(a, 'Pause').click();
+    const at = () => a.evaluate(() => ({ n: director.shown, log: director.log.length, speed: stage.clock.speed }));
+    const was = await at();
+    await a.waitForTimeout(1500);
+    const now = await at();
+    check(now.speed === 0 && now.n === was.n && now.log === was.log, `a paused game stands still: ${JSON.stringify([was, now])}`);
+    const stops = () => a.waitForFunction(() => director.still && director.gate, null, { polling: 50 });
+    const seen = { card: 0, roll: 0 };
+    await button(a, 'Slow').click();
+    for (let i = 0; i < 70 && !(seen.card && seen.roll); i++) {
+      await button(a, 'Next').click();
+      // A second press cuts the scene short, but still stops at the next thing to look at.
+      if (await a.evaluate(() => !director.gate)) await a.evaluate(() => director.next());
+      await stops();
+      if (await a.locator('.cardshow .rules').count()) seen.card++;
+      if (await a.locator('.dice.hit, .dice.miss').count()) seen.roll++;
+    }
+    check(seen.card && seen.roll, `stepping stops at cards and rolls: ${JSON.stringify(seen)}`);
+    await a.screenshot({ path: shots + 'watch-step.png' });
+    // Every hand is open to a spectator, and closes again.
+    await a.locator('.roster li').nth(1).locator('button').first().click();
+    await a.locator('.card').first().waitFor();
+    check(await a.locator('.face.back').count() === 0, 'no card is face down');
+    check(await a.locator('.card.can').count() === 0, 'a spectator can use nothing');
+    await button(a, 'Close').click();
+    // Leave in the middle of a scene and come back: same place, and the list does not give the end away.
+    await button(a, 'Fast').click();
+    await button(a, 'Play').click();
+    const { n } = await at();
+    await a.waitForFunction((k) => director.shown > k + 2, n, { polling: 50 });
+    await a.getByRole('button', { name: 'Menu' }).click();
+    await button(a, 'Back to the title').click();
+    check((await at()).speed === 40, 'other games keep their own speed');
+    await a.getByText('Computers only, keep watching').click();
+    await a.waitForFunction((k) => director.watching && director.shown > k + 2, n, { polling: 50 });
+    check(await button(a, 'Fast').getAttribute('aria-pressed') === 'true', 'the speed is remembered');
+    await a.getByRole('button', { name: 'Menu' }).click();
+    await button(a, 'Skip to the end').click();
+    await a.locator('.ending h1').waitFor({ timeout: 60_000 });
+    check((await at()).n === (await state(a)).file, 'every action was shown');
+    await button(a, 'Play again').click();
+    await a.waitForFunction(() => director.watching && director.shown >= 1 && director.shown < 60, null, { polling: 50 });
+  },
 };
 
 const wanted = process.argv.slice(2).filter((n) => runs[n]);

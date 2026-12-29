@@ -21,16 +21,17 @@ export function NewGame({ onStart, onBack }: { onStart: (cfg: GameConfig, mine: 
   const [open, setOpen] = useState(false);
   const put = <T,>(list: T[], i: number, v: T) => list.map((x, n) => (n === i ? v : x));
   const teams = who.flatMap((w, i) => (w === 'none' ? [] : [i]));
-  const problem = teams.length < 2 ? 'Pick at least two teams.' : !who.includes('me') ? 'Pick at least one team for yourself.' : null;
+  const watch = teams.every((i) => who[i] === 'bot');
+  const problem = teams.length < 2 ? 'Pick at least two teams.' : !watch && !who.includes('me') ? 'Pick at least one team for yourself, or give them all to the computer.' : null;
   const start = () => {
     const first = who.indexOf('me');
     if (names[first]) remember('name', names[first]);
     const seats = teams.map((i) => ({
       faction: i, bot: who[i] === 'bot',
-      name: (names[i] || (who[i] === 'me' ? (who.filter((w) => w === 'me').length > 1 ? FACTIONS[i]!.name : 'You') : FACTIONS[i]!.name)).trim().slice(0, 24),
+      name: ((who[i] !== 'bot' && names[i]) || (who[i] === 'me' ? (who.filter((w) => w === 'me').length > 1 ? FACTIONS[i]!.name : 'You') : FACTIONS[i]!.name)).trim().slice(0, 24),
       ...(who[i] === 'friend' && mails[i] ? { email: mails[i]!.trim() } : {}),
     }));
-    onStart({ seed: rollSeed(), arena, crashRound: crash, crates, openHands: open, seats }, teams.flatMap((t, n) => (who[t] === 'me' ? [n] : [])));
+    onStart({ seed: rollSeed(), arena, crashRound: crash, crates, openHands: open && !watch, seats }, teams.flatMap((t, n) => (who[t] === 'me' ? [n] : [])));
   };
   return (
     <section class="page">
@@ -48,7 +49,7 @@ export function NewGame({ onStart, onBack }: { onStart: (cfg: GameConfig, mine: 
           </div>
         ))}
       </div>
-      <p class="hint">Friends elsewhere can play live while you are both on the page, or take their turns later from a link. You can switch at any time in the same game.</p>
+      <p class="hint">{watch ? 'Only computers: sit back and watch. You see every card, and you can pause, go step by step, or change the speed.' : 'Friends elsewhere can play live while you are both on the page, or take their turns later from a link. You can switch at any time in the same game. To just watch, give every team to the computer.'}</p>
       <h2>Which board?</h2>
       <div class="arenas" role="radiogroup" aria-label="Board">
         {ARENAS.map((a, i) => (
@@ -62,12 +63,12 @@ export function NewGame({ onStart, onBack }: { onStart: (cfg: GameConfig, mine: 
         <label><span><b>Uninvited guests</b><small>A fifth team crashes the game and picks fights with everyone.</small></span>
           <select value={crash} onChange={(e) => setCrash(Number(e.currentTarget.value))}><option value="0">Never</option><option value="3">Round 3</option><option value="5">Round 5</option><option value="8">Round 8</option></select></label>
         <label><span><b>Mystery crates</b><small>Could be a gadget, a power, snacks or a bomb.</small></span><input type="checkbox" checked={crates} onChange={(e) => setCrates(e.currentTarget.checked)} /></label>
-        <label><span><b>Open hands</b><small>Everyone sees every card. Good for a first game.</small></span><input type="checkbox" checked={open} onChange={(e) => setOpen(e.currentTarget.checked)} /></label>
+        {!watch && <label><span><b>Open hands</b><small>Everyone sees every card. Good for a first game.</small></span><input type="checkbox" checked={open} onChange={(e) => setOpen(e.currentTarget.checked)} /></label>}
       </div>
       <footer class="row">
         <Button look="quiet" onClick={onBack}>Back</Button>
         {problem && <p class="problem" role="alert">{problem}</p>}
-        <Button look="main" disabled={!!problem} onClick={start}>Deal the cards</Button>
+        <Button look="main" disabled={!!problem} onClick={start}>{watch && !problem ? 'Watch them play' : 'Deal the cards'}</Button>
       </footer>
     </section>
   );

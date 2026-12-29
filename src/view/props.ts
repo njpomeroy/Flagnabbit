@@ -52,7 +52,8 @@ export class Board {
     const slab = new T.Mesh(new RoundedBoxGeometry(COLS + 0.9, 0.42, ROWS + 0.9, 4, 0.12),
       new T.MeshPhysicalMaterial({ color: '#0a1036', roughness: 0.75, metalness: 0, specularIntensity: 0.25, clearcoat: 0.45, clearcoatRoughness: 0.16, envMap: env, envMapIntensity: 0.2 }));
     slab.position.y = -0.215;
-    slab.receiveShadow = true;
+    // It must cast too, or the heroes' shadows fall through it onto the gears below.
+    slab.castShadow = slab.receiveShadow = true;
     this.group.add(slab);
 
     const bases = seats.filter((f) => BASES[f] !== undefined);
